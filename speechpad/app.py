@@ -22,6 +22,7 @@ from speechpad.win.hotkey import Hotkey
 
 log = logging.getLogger(__name__)
 MIN_SECONDS = 0.3
+MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
 
 
 @dataclass
@@ -78,10 +79,13 @@ class App(QObject):
         self.engine.fallback.connect(self._on_fallback)
         self.hotkey.pressed.connect(self.toggle)
         self.installer.finished.connect(self._on_pack)
+        self.updater.found.connect(self._update_checked)
+        self.updater.up_to_date.connect(self._update_checked)
 
         # Every timer below runs only while it is needed: an idle program does nothing.
         self._unload_timer = QTimer(self, singleShot=True, timeout=self._unload_when_free)
         self._watch_timer = QTimer(self, interval=3000, timeout=self._watch)
+        self._update_timer = QTimer(self, interval=6 * 3600_000, timeout=self._check_updates_if_due)
         self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
 
     # Recording ---------------------------------------------------------------------------------
@@ -155,6 +159,9 @@ class App(QObject):
     def _while_recording(self) -> None:
         if self.recorder.lost:
             self.notice.emit("Микрофон отключён. Запись остановлена.", "error")
+            self.stop_recording()
+        elif self.recorder.seconds > MAX_SECONDS:
+            self.notice.emit("Запись длилась час и остановлена автоматически", "warning")
             self.stop_recording()
         self.status_changed.emit()
 
@@ -256,12 +263,14 @@ class App(QObject):
 
     def free_memory(self) -> None:
         """The button "free memory now"."""
-        if self._in_use():
+        if self.in_use:
             self.notice.emit("Сейчас идёт распознавание. Память освободится после него.", "info")
         else:
             self.engine.unload()
 
-    def _in_use(self) -> bool:
+    @property
+    def in_use(self) -> bool:
+        """Whether a recording or a recognition is going on."""
         return self.recording or self.engine.busy
 
     def _on_engine_state(self, state: str) -> None:
@@ -285,14 +294,14 @@ class App(QObject):
             self._unload_timer.stop()
 
     def _unload_when_free(self) -> None:
-        if self._in_use():
+        if self.in_use:
             self._restart_unload_timer()
         else:
             log.info("Model unloaded: not used for %d minutes", self.settings["unload_minutes"])
             self.engine.unload()
 
     def _watch(self) -> None:
-        if self._in_use() or self.engine.state != READY:
+        if self.in_use or self.engine.state != READY:
             return
         if self.engine.device == "gpu" and self.settings["free_gpu_fullscreen"] and desktop.fullscreen():
             log.info("Model unloaded: full-screen program")
@@ -364,20 +373,23 @@ class App(QObject):
             )
         if self.settings["load"] == "start":
             self.load_model()
+        QTimer.singleShot(5000, self._check_updates_if_due)
+        self._update_timer.start()  # The program may stay in the tray for weeks.
+
+    def _check_updates_if_due(self) -> None:
         if self.settings["check_updates"] and self.settings["last_update_check"] != date.today().isoformat():
-            QTimer.singleShot(5000, self.check_updates)
+            self.check_updates()
 
     def check_updates(self) -> None:
         """Look for a new version."""
-        self.settings.change(last_update_check=date.today().isoformat())
         self.updater.check()
+
+    def _update_checked(self, *_) -> None:
+        self.settings.change(last_update_check=date.today().isoformat())  # Only a check that worked counts.
 
     def install_update(self) -> bool:
         """Swap the program files and start the new version. The caller quits on True."""
         folder, staging, update = self.updater.folder, self.updater.staging, self.updater.update
-        if self._in_use():
-            self.notice.emit("Дождитесь окончания распознавания", "info")
-            return False
         self.engine.unload()
         try:
             updater.apply(folder, staging, update)

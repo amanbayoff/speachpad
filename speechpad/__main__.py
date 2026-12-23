@@ -51,6 +51,7 @@ def main() -> int:
         qt.thread().msleep(250)  # The old version is still closing.
     QLocalServer.removeServer(name)
     server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     server.listen(name)
 
     from speechpad.app import App

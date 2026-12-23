@@ -25,7 +25,9 @@ from speechpad.win import hotkey
 
 def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
     """Create a label with a style name."""
-    result = QLabel(text)
+    result = QLabel()
+    result.setTextFormat(Qt.TextFormat.PlainText)  # Names of files and devices must never act as HTML.
+    result.setText(text)
     result.setObjectName(name)
     result.setWordWrap(wrap)
     return result

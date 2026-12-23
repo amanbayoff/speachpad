@@ -41,6 +41,8 @@ DEFAULTS = {
     "last_update_check": "",
     "last_version": "",
 }
+MAX_ROWS = 2000
+MAX_FILE = 5 * 2**20
 _CHOICES = {
     "uz_alphabet": ("old", "new", "cyrillic"),
     "output": ("e2e", "raw"),
@@ -57,6 +59,12 @@ def _valid(key: str, value) -> bool:
     default = DEFAULTS[key]
     if type(value) is not type(default):
         return False
+    if isinstance(default, list) and len(value) > MAX_ROWS:
+        return False
+    if key in ("languages", "command_languages") and (
+        not all(isinstance(v, str) for v in value) or len(set(value)) != len(value)
+    ):
+        return False
     if key in _CHOICES:
         return value in _CHOICES[key]
     if key == "languages":
@@ -72,6 +80,16 @@ def _valid(key: str, value) -> bool:
         rows_ok = all(isinstance(r, dict) and all(isinstance(r.get(f), str) for f in fields) for r in value)
         return rows_ok and all(r.get("action", "newline") in ACTIONS for r in value)
     return True
+
+
+def _read(path: Path) -> object:
+    """Read JSON. Every kind of damage, also absurd nesting or size, becomes a `ValueError`."""
+    try:
+        if path.stat().st_size > MAX_FILE:
+            raise ValueError("The file is too large")
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, RecursionError) as error:
+        raise ValueError(str(error)) from error
 
 
 def clean(data: object) -> dict:
@@ -95,9 +113,13 @@ class Settings(dict):
         data = None
         if self.path.exists():
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                log.exception("Settings file is damaged, using defaults")
+                data = _read(self.path)
+            except ValueError as error:
+                log.error("Settings file is damaged, using defaults: %s", error)
+                try:  # Keep it: the dictionary inside may be worth saving by hand.
+                    self.path.replace(self.path.with_suffix(".damaged.json"))
+                except OSError:
+                    pass
         self.update(clean(data))
 
     def change(self, **values) -> None:
@@ -119,8 +141,8 @@ class Settings(dict):
     def import_from(self, path: str) -> None:
         """Load a copy. Raises `ValueError` when the file is something else."""
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
+            data = _read(Path(path))
+        except ValueError as error:
             raise ValueError("Неверный файл настроек") from error
         if not isinstance(data, dict) or data.get("app") != "SpeechPad" or not isinstance(data.get("settings"), dict):
             raise ValueError("Неверный файл настроек")

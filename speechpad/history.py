@@ -1,10 +1,13 @@
 """History of dictations and word statistics in SQLite."""
 
+import logging
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from speechpad.paths import data_dir
+
+log = logging.getLogger(__name__)
 
 
 class History:
@@ -14,9 +17,24 @@ class History:
         folder = folder or data_dir()
         self.audio_dir = folder / "audio"
         self.audio_dir.mkdir(exist_ok=True)
-        self._db = sqlite3.connect(folder / "history.db", isolation_level=None)
+        path = folder / "history.db"
+        try:
+            self._open(path)
+        except sqlite3.DatabaseError as error:
+            if isinstance(error, sqlite3.OperationalError):  # Locked or unreadable, but not damaged.
+                raise
+            log.error("The history is damaged and starts anew, the old file is kept: %s", error)
+            self._db.close()
+            for end in ("-wal", "-shm"):
+                path.with_name(path.name + end).unlink(missing_ok=True)
+            path.replace(folder / "history.damaged.db")
+            self._open(path)
+
+    def _open(self, path: Path) -> None:
+        self._db = sqlite3.connect(path, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA secure_delete=ON")  # Deleted texts are overwritten, not only unlinked.
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS history"
             "(id INTEGER PRIMARY KEY, at TEXT NOT NULL, lang TEXT NOT NULL, text TEXT NOT NULL, audio TEXT, low TEXT)"

@@ -70,7 +70,9 @@ class MainWindow(QMainWindow):
         menu = QVBoxLayout(side)
         menu.setContentsMargins(12, 18, 12, 14)
         menu.setSpacing(3)
-        brand = label(f"Speech<span style='color:{theme.LIGHT['accent']}'>Pad</span>", "brand")
+        brand = label("", "brand")
+        brand.setTextFormat(Qt.TextFormat.RichText)
+        brand.setText(f"Speech<span style='color:{theme.LIGHT['accent']}'>Pad</span>")
         brand.setContentsMargins(10, 0, 0, 12)
         menu.addWidget(brand)
         self.stack = QStackedWidget()
@@ -519,8 +521,10 @@ class Interface:
         else:
             self.tray.showMessage(APP_NAME, f"Доступна версия {update.version}. Откройте «О программе».")
 
-    def _update_ready(self, _update) -> None:
-        if self.app.install_update():
+    def _update_ready(self, update) -> None:
+        if self.app.in_use:  # Never interrupt a dictation or a long file; try again soon.
+            QTimer.singleShot(3000, lambda: self._update_ready(update))
+        elif self.app.install_update():
             self.qt.quit()
 
     def start(self) -> None:

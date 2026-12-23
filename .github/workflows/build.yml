@@ -23,13 +23,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"  # Pinned, like the packages: updates stay small.
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install dependencies
         run: |
           python scripts/requirements.py > requirements.txt
-          pip install -q -r requirements.txt pyinstaller pytest ruff pywinauto pillow
+          pip install -q -r requirements.txt pyinstaller==6.22.3 pytest ruff pywinauto pillow
           python scripts/fetch_assets.py
       - name: Check the code
         run: |
@@ -74,6 +74,9 @@ jobs:
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test the repair after a power failure
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE power-failure
       - name: Test the delta update
         if: ${{ !cancelled() && env.EXE }}
         run: |

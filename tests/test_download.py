@@ -141,7 +141,33 @@ def test_update_downloads_only_the_difference(release):
     after = {p.relative_to(old).as_posix(): p.read_bytes() for p in old.rglob("*") if p.is_file()}
     expected = {p.relative_to(new).as_posix(): p.read_bytes() for p in new.rglob("*") if p.is_file()}
     assert after == {**expected, "user-extra.dll": b"keep"}
-    assert updater.check(old, url, current="1.0.0") is None
+    assert updater.check(old, url, current=updater.VERSION) is None
+
+
+def test_power_failure_is_undone_at_the_next_start(release, monkeypatch):
+    from speechpad import recovery
+
+    old, _, _, url = release
+    before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+    update = updater.check(old, url, current="0.9.0")
+    staging = updater.download(update)
+    real, calls = updater.os.replace, []
+
+    def replace(*names):
+        calls.append(names)
+        if len(calls) == 4:
+            raise SystemExit("power off")
+        real(*names)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(updater.os, "replace", replace)
+        with pytest.raises(SystemExit):
+            updater.apply(old, staging, update)
+    assert recovery.recover(old)
+    updater.clean_up(old)
+    after = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+    assert {p: after.get(p) for p in before} == before
+    assert not recovery.recover(old)
 
 
 def test_failed_update_is_undone(release, monkeypatch):
@@ -155,6 +181,6 @@ def test_failed_update_is_undone(release, monkeypatch):
     assert {p: p.read_bytes() for p in old.rglob("*") if p.is_file()} == before
 
 
-@pytest.mark.parametrize("name", ["../x", "/x", "C:/x", "a\\..\\x"])
+@pytest.mark.parametrize("name", ["../x", "/x", "C:/x", "a\\..\\x", "a:stream", "NUL", "x/con.dll", "a. ", "a//b", ""])
 def test_unsafe_names(name):
     assert not updater._safe(name)

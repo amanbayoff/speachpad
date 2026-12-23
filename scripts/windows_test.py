@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, dictation, idle, update
+Steps: first-start, dictation, power-failure, update
 """
 
 import base64
@@ -248,6 +248,22 @@ def update() -> None:
     stop_all()
 
 
+def power_failure() -> None:
+    """Imitate an update that stopped half-way; the next start must repair the program."""
+    folder = EXE.parent
+    names = ["_internal/speechpad/changelog.json", "_internal/PySide6/Qt6Core.dll"]
+    good = {n: (folder / n).read_bytes() for n in names}
+    for name in names:
+        (folder / name).rename(folder / (name + ".old-version"))
+    (folder / names[0]).write_bytes(b"half")  # The second file is missing: Qt cannot even load.
+    (folder / "update.journal").write_text(json.dumps(names))
+    start()
+    window()
+    check("the interrupted update was undone", all((folder / n).read_bytes() == data for n, data in good.items()))
+    check("the journal is gone", not (folder / "update.journal").exists())
+    stop_all()
+
+
 say(
     json.dumps(
         {
@@ -256,4 +272,4 @@ say(
         }
     )
 )
-{"first-start": first_start, "dictation": dictation, "update": update}[sys.argv[2]]()
+{"first-start": first_start, "dictation": dictation, "update": update, "power-failure": power_failure}[sys.argv[2]]()

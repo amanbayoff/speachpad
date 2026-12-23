@@ -9,21 +9,27 @@ import json
 import logging
 import lzma
 import os
+import re
 import subprocess
 import sys
 import threading
-import urllib.request
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
 from speechpad import VERSION, net
 from speechpad.paths import data_dir
+from speechpad.recovery import JOURNAL, OLD
 
 log = logging.getLogger(__name__)
 MANIFEST_URL = "https://github.com/amanbayoff/speachpad/releases/latest/download/manifest.json"
-_OLD = ".old-version"
+MAX_MANIFEST = 5 << 20
+MAX_FILE = 500 << 20
+_VERSION = re.compile(r"\d{1,5}(\.\d{1,5}){1,3}")
+_HASH = re.compile(r"[0-9a-f]{64}")
+_PART = re.compile(r"[^\\/:*?\"<>|\x00-\x1f]+")
+_DEVICE = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -66,20 +72,46 @@ class Update:
 
 
 def _safe(name: str) -> bool:
-    path = PurePosixPath(name)
-    return not path.is_absolute() and ".." not in path.parts and ":" not in name and "\\" not in name
+    """Accept only plain relative paths that mean the same thing to Windows."""
+    parts = name.split("/")
+    return all(_PART.fullmatch(p) and p[-1] not in ". " and not _DEVICE.fullmatch(p) for p in parts)
+
+
+def _read_manifest(data: bytes) -> dict:
+    """Parse and check everything the updater relies on. Raises `ValueError`."""
+    try:
+        manifest = json.loads(data)
+        if not _VERSION.fullmatch(manifest["version"]) or not all(map(_VERSION.fullmatch, manifest["notes"])):
+            raise ValueError("Bad version")
+        for name, info in manifest["files"].items():
+            hashes = info["sha256"], info["packed_sha256"]
+            sizes = info["size"], info["packed"]
+            if not (_safe(name) and all(map(_HASH.fullmatch, hashes)) and all(0 <= s <= MAX_FILE for s in sizes)):
+                raise ValueError(f"Bad entry {name!r}")
+    except (KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError("Bad manifest") from error
+    return manifest
+
+
+def _unpack(data: bytes, size: int) -> bytes:
+    """Decompress, but never produce more than the announced size."""
+    result = lzma.LZMADecompressor(memlimit=256 << 20).decompress(data, max_length=size + 1)
+    if len(result) != size:
+        raise net.DownloadError("Файл обновления повреждён")
+    return result
 
 
 def check(folder: Path, url: str | None = None, current: str = VERSION) -> Update | None:
     """Compare the newest manifest with the installed files. Returns `None` when up to date."""
-    url = url or os.environ.get("SPEECHPAD_UPDATE_URL") or MANIFEST_URL
-    with urllib.request.urlopen(net.request(url), timeout=20) as answer:
-        manifest = json.load(answer)
+    if url is None:
+        url = os.environ.get("SPEECHPAD_UPDATE_URL", "")
+        if not url.startswith("http://127.0.0.1:"):  # The variable exists for tests on this computer only.
+            url = MANIFEST_URL
+    with net.open_url(url) as answer:
+        manifest = _read_manifest(answer.read(MAX_MANIFEST))
     if version_key(manifest["version"]) <= version_key(current):
         return None
     files = manifest["files"]
-    if not all(map(_safe, files)):
-        raise ValueError("Unsafe path in the manifest")
     changed = {}
     for name, info in files.items():
         path = folder / name
@@ -89,7 +121,7 @@ def check(folder: Path, url: str | None = None, current: str = VERSION) -> Updat
         before = json.loads((folder / "files.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         before = []
-    removed = [n for n in before if n not in files and _safe(n) and n != "files.json"]
+    removed = [n for n in before if isinstance(n, str) and n not in files and _safe(n) and n != "files.json"]
     return Update(manifest["version"], changes_since(manifest["notes"], current), changed, removed)
 
 
@@ -105,7 +137,10 @@ def download(update: Update, progress=lambda done, total: None, stop: threading.
             report = lambda n, b=before: progress(b + n, update.size)  # noqa: E731
             net.fetch([info["url"]], packed, info["packed_sha256"], info["packed"], report, stop)
             ready.parent.mkdir(parents=True, exist_ok=True)
-            ready.write_bytes(lzma.decompress(packed.read_bytes()))
+            try:
+                ready.write_bytes(_unpack(packed.read_bytes(), info["size"]))
+            except lzma.LZMAError as error:
+                raise net.DownloadError("Файл обновления повреждён") from error
             if net.sha256(ready) != info["sha256"]:
                 ready.unlink()
                 raise net.DownloadError("Файл обновления повреждён")
@@ -118,14 +153,23 @@ def download(update: Update, progress=lambda done, total: None, stop: threading.
 def apply(folder: Path, staging: Path, update: Update) -> None:
     """Swap the files. Windows lets a running program be renamed, so no helper is needed.
 
-    If anything fails, every finished step is undone and the old version stays complete.
+    If anything fails, every finished step is undone and the old version stays complete. When the power goes off
+    in the middle, the journal lets the next start undo it (`speechpad.recovery`).
     """
+    names = [*(n for n in update.changed if not n.endswith(".exe")), *update.removed]
+    names += [n for n in update.changed if n.endswith(".exe")]  # Last: until then the old program can start.
+    for name in names:
+        (folder / (name + OLD)).unlink(missing_ok=True)
+    journal = folder / JOURNAL
+    with journal.open("w", encoding="utf-8") as file:
+        json.dump(names, file)
+        file.flush()
+        os.fsync(file.fileno())
     done: list[tuple[Path, Path]] = []
     try:
-        for name in [*update.changed, *update.removed]:
-            target, old = folder / name, folder / (name + _OLD)
+        for name in names:
+            target, old = folder / name, folder / (name + OLD)
             if target.exists():
-                old.unlink(missing_ok=True)
                 os.replace(target, old)
                 done.append((old, target))
             if name in update.changed:
@@ -136,14 +180,16 @@ def apply(folder: Path, staging: Path, update: Update) -> None:
         log.exception("Update failed, going back to the old version")
         for current, origin in reversed(done):
             os.replace(current, origin)
+        journal.unlink(missing_ok=True)
         raise
+    journal.unlink(missing_ok=True)
 
 
 def clean_up(folder: Path) -> None:
     """Delete what is left of the previous version. Files still in use are deleted next time."""
     import shutil
 
-    for path in folder.rglob("*" + _OLD):
+    for path in folder.rglob("*" + OLD):
         try:
             path.unlink()
         except OSError:

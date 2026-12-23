@@ -34,7 +34,10 @@ def _library():
     global _nvml
     if _nvml is None:
         try:
-            library = ctypes.CDLL("nvml.dll" if sys.platform == "win32" else "libnvidia-ml.so.1")
+            if sys.platform == "win32":  # Only the file of the driver in System32 (0x800), never one lying elsewhere.
+                library = ctypes.CDLL("nvml.dll", winmode=0x800)
+            else:
+                library = ctypes.CDLL("libnvidia-ml.so.1")
             _nvml = library if library.nvmlInit_v2() == 0 else False
         except OSError:
             _nvml = False

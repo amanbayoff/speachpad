@@ -149,9 +149,12 @@ PACKS = {p.key: p for p in (BASE, GPU)}
 
 def installed(pack: Pack) -> bool:
     """Whether the pack was downloaded completely."""
-    marker = models_folder() / f"{pack.key}.ok"
+    folder = models_folder()
     try:
-        return marker.read_text() == pack.revision
+        # A model file that was deleted or cut later (disk cleaning, antivirus) must be noticed too.
+        return (folder / f"{pack.key}.ok").read_text() == pack.revision and all(
+            (folder / i.name).stat().st_size == i.size for i in pack.items if not i.members
+        )
     except OSError:
         return False
 

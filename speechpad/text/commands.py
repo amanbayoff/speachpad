@@ -65,7 +65,8 @@ def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: b
             continue
         sign = INSERT[command["action"]][0]
         # Before a line break keep the end of the sentence, before a sign drop whatever the model guessed.
-        before = r"[ \t]*,?[ \t]*" if "\n" in sign else r"[\s,.!?:;…]*"
+        # The look-behind starts a match only at the beginning of a gap; without it long gaps take quadratic time.
+        before = r"(?<![ \t,])(?:[ \t]*,)?[ \t]*" if "\n" in sign else r"(?<![\s,.!?:;…])[\s,.!?:;…]*"
         after = r"[ \t]*[,.!?:;…]*[ \t]*"
         glue = "" if "\n" in sign else " "
         start = "" if "\n" in sign else r"(?<=\S)"  # A sign needs text before it.
@@ -73,7 +74,7 @@ def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: b
         usual = rf"(?!\s+(?:{usual}))" if usual else ""
         phrase = start + before + _bounded(_pattern(command["phrase"])) + usual + after
         text = re.sub(phrase, lambda _, s=sign + glue: s, text, flags=re.I)
-    text = re.sub(r"[ \t]+(\n|$)", r"\1", text)
+    text = re.sub(r"(?<![ \t])[ \t]+(\n|$)", r"\1", text)
     if e2e:
         text = re.sub(r"(^|[.!?]\s+|\n\s*)([^\W\d_])", lambda m: m.group(1) + m.group(2).upper(), text)
     return text.strip(" \t"), None
