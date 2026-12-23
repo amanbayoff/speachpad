@@ -1,0 +1,52 @@
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/probe.yml"]
+jobs:
+  hotkey:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env: {PYTHONUTF8: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          python scripts/requirements.py > r.txt
+          pip install -q -r r.txt
+          python scripts/fetch_assets.py
+      - shell: python
+        run: |
+          import ctypes, os, sys, json, pathlib, logging
+          from ctypes import wintypes
+          sys.path.insert(0, ".")
+          data = pathlib.Path("d").resolve(); data.mkdir(); os.environ["SPEECHPAD_DATA"] = str(data); os.environ["SPEECHPAD_FAKE_MIC"] = "none.wav"
+          logging.basicConfig(level=20, stream=sys.stdout)
+          from PySide6.QtCore import QTimer, QAbstractNativeEventFilter
+          from PySide6.QtWidgets import QApplication
+          from speechpad.win import hotkey, desktop
+          def keys():
+              for k in (17, 18, 32): ctypes.windll.user32.keybd_event(k, 0, 0, 0)
+              for k in (32, 18, 17): ctypes.windll.user32.keybd_event(k, 0, 2, 0)
+          qt = QApplication([]); qt.setQuitOnLastWindowClosed(False)
+          seen = []
+          def run(name, f=keys):
+              seen.clear(); QTimer.singleShot(300, f); QTimer.singleShot(1500, qt.quit); qt.exec(); print("RESULT", name, seen, flush=True)
+          a = hotkey.Hotkey(); a.pressed.connect(lambda: seen.append("signal")); a.register("Ctrl+Alt+Space")
+          run("class alone")
+          b = hotkey._Filter(lambda: seen.append("lambda")); qt.installNativeEventFilter(b)
+          run("with a second filter that calls a lambda")
+          class Raw(QAbstractNativeEventFilter):
+              def nativeEventFilter(self, kind, message):
+                  m = wintypes.MSG.from_address(int(message))
+                  if m.message == 0x312: seen.append(("raw", m.hWnd, m.wParam))
+                  return False, 0
+          c = Raw(); qt.installNativeEventFilter(c)
+          run("with a raw filter"); a.unregister()
+          from speechpad.app import App
+          from speechpad.ui.window import Interface
+          (data / "settings.json").write_text(json.dumps({"wizard_done": True, "last_version": "1.0.0", "check_updates": False}))
+          app = App(); ui = Interface(qt, app); app.hotkey.pressed.connect(lambda: seen.append("app"))
+          app.notice.connect(lambda *x: seen.append(x)); app.model_needed.connect(lambda: seen.append("needed"))
+          ui.start(); run("whole app"); ui.window.close(); run("whole app in the tray")
