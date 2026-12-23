@@ -131,6 +131,8 @@ def test_update_downloads_only_the_difference(release):
     update = updater.check(old, url, current="0.9.0")
     assert set(update.changed) == {"app.exe", "lib/more/added.dll", "files.json"}
     assert update.removed == ["lib/gone.dll"]
+    assert all(updater.version_key(v) > (0, 9, 0) for v in update.notes)
+    assert updater.changes_since({"1.1": ["b"], "1.0": ["a"]}, "1.0") == {"1.1": ["b"]}
     same = json.loads((web / "manifest.json").read_text())["files"]["lib/same.dll"]
     assert "/r1/" in same["url"]
     staging = updater.download(update)

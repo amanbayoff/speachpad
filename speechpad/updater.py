@@ -90,7 +90,7 @@ def check(folder: Path, url: str | None = None, current: str = VERSION) -> Updat
     except (OSError, ValueError):
         before = []
     removed = [n for n in before if n not in files and _safe(n) and n != "files.json"]
-    return Update(manifest["version"], manifest["notes"], changed, removed)
+    return Update(manifest["version"], changes_since(manifest["notes"], current), changed, removed)
 
 
 def download(update: Update, progress=lambda done, total: None, stop: threading.Event | None = None) -> Path:

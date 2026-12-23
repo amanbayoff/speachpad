@@ -217,8 +217,10 @@ def dictation() -> None:
     engines()[0].kill()  # A crash while the request is waiting.
     took = until(lambda: len(text()) > len(before), 60)
     check("the request survived a crash of the engine", took > 0, f"{took:.1f} s")
-    history = sorted((DATA / "audio").glob("*.ogg"))
-    check("recordings are saved", len(history) >= 3, [p.stat().st_size for p in history])
+    recordings = lambda: list((DATA / "audio").glob("*.ogg"))  # noqa: E731
+    say(f"recordings right after the text: {len(recordings())}")
+    wait(lambda: len(recordings()) >= 3, 5)  # They are written after the text was sent.
+    check("recordings are saved", len(recordings()) == 3, [p.stat().st_size for p in recordings()])
     root.destroy()
     stop_all()
 
