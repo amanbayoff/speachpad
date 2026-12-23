@@ -138,7 +138,7 @@ QPushButton#nav:hover { background: @surface2; }
 QPushButton#nav:focus { background: @surface2; }
 QPushButton#nav:checked { background: @accent2; color: @accent; font-weight: 600; }
 QPushButton#chip { border-radius: 14px; min-height: 28px; padding: 0 14px; color: @muted; }
-QPushButton#chip:checked { background: @accent2; color: @accent; border-color: @accent; font-weight: 600; }
+QPushButton#chip:checked { background: @accent2; color: @accent; border-color: @accent; }
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 5px; }
 QToolButton:hover { background: @accent2; }
 QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox { background: @surface; border: 1px solid @line; border-radius: 7px;

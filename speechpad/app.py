@@ -359,7 +359,7 @@ class App(QObject):
         """Called once the window exists."""
         if not self.hotkey.register(self.settings["hotkey"]) and sys.platform == "win32":
             self.notice.emit(
-                f"Клавиша {self.settings['hotkey']} занята другой программой. Выберите другую в разделе «Основные».", "error"
+                f"Клавиша {self.settings['hotkey']} занята. Выберите другую в разделе «Основные».", "error"
             )
         if self.settings["load"] == "start":
             self.load_model()

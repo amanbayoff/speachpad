@@ -1,0 +1,72 @@
+"""Start of the program."""
+
+import multiprocessing
+
+
+def main() -> int:
+    """Run one instance of the app."""
+    import logging
+    import logging.handlers
+    import sys
+
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import QApplication
+
+    from speechpad import APP_NAME, VERSION
+    from speechpad.paths import data_dir
+
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_NAME)
+    log_file = data_dir() / "speechpad.log"
+    if log_file.exists() and log_file.stat().st_size > 1_000_000:  # Both processes write here, so rotate at start.
+        log_file.replace(log_file.with_suffix(".old.log"))
+    logging.basicConfig(
+        filename=log_file, encoding="utf-8", level=logging.INFO, format="%(asctime)s %(levelname)s app: %(message)s"
+    )
+    sys.excepthook = lambda *error: logging.critical("Unexpected error", exc_info=error)
+
+    qt = QApplication(sys.argv)
+    qt.setApplicationName(APP_NAME)
+    qt.setQuitOnLastWindowClosed(False)
+    qt.setStyle("Fusion")
+    translator = QTranslator()
+    if translator.load(QLocale("ru"), "qtbase", "_", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        qt.installTranslator(translator)
+
+    # A second start only shows the window of the first one.
+    name = f"{APP_NAME}-{data_dir().as_posix().replace('/', '-').replace(':', '')}"
+    for attempt in range(40 if "--updated" in sys.argv else 1):
+        socket = QLocalSocket()
+        socket.connectToServer(name)
+        if not socket.waitForConnected(300):
+            break
+        if "--updated" not in sys.argv or attempt == 39:
+            socket.write(b"show")
+            socket.waitForBytesWritten(500)
+            return 0
+        socket.abort()
+        qt.thread().msleep(250)  # The old version is still closing.
+    QLocalServer.removeServer(name)
+    server = QLocalServer()
+    server.listen(name)
+
+    from speechpad.app import App
+    from speechpad.ui.window import Interface
+
+    logging.info("%s %s started", APP_NAME, VERSION)
+    app = App()
+    interface = Interface(qt, app)
+    server.newConnection.connect(lambda: (server.nextPendingConnection(), interface.window.show_front()))
+    qt.aboutToQuit.connect(app.close)
+    interface.start()
+    code = qt.exec()
+    logging.info("Closed")
+    return code
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    raise SystemExit(main())

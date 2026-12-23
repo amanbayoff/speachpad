@@ -11,6 +11,7 @@ models/
 *.wav
 *.ogg
 !speechpad/assets/sample.ogg
+!tests/uzbek.ogg
 *.flac
 *.mp3
 .pytest_cache/

@@ -241,6 +241,7 @@ class HotkeyEdit(QLineEdit):
     """Click, press a combination, done."""
 
     captured = Signal(str)
+    _listening = False  # Qt sends events before __init__ has finished.
 
     def __init__(self, value: str):
         super().__init__(value)
@@ -251,7 +252,6 @@ class HotkeyEdit(QLineEdit):
         self.value = value
         self.started: Callable[[], None] = lambda: None
         self.finished: Callable[[], None] = lambda: None
-        self._listening = False
 
     def mousePressEvent(self, _event) -> None:  # noqa: N802
         """Start listening."""
