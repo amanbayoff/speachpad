@@ -102,8 +102,18 @@ jobs:
         run: |
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
-          "Program folder left: " + (Test-Path "$env:LOCALAPPDATA\Programs\SpeechPad")
-          "Model kept: " + (Test-Path "$env:LOCALAPPDATA\SpeechPad\models\base.ok")
+          if (Test-Path "$env:LOCALAPPDATA\Programs\SpeechPad") { Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\SpeechPad"; throw "The program was not removed completely" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\SpeechPad\models\base.ok")) { throw "The silent uninstall deleted the model" }
+          "PASS  the program is removed, the model is kept"
+          # A folder that also holds files of the user must keep them.
+          $shared = "$env:TEMP\shared folder"; New-Item -ItemType Directory $shared | Out-Null; "mine" > "$shared\my document.txt"
+          Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /DIR=`"$shared`"" -Wait
+          if (-not (Test-Path "$shared\SpeechPad.exe")) { throw "Not installed into the chosen folder" }
+          Start-Process "$shared\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          $left = (Get-ChildItem -Recurse -File $shared).Name
+          if ("$left" -ne "my document.txt") { throw "Left in the shared folder: $left" }
+          "PASS  files of the user survive the uninstall"
       - name: Publish
         if: github.ref_type == 'tag'
         run: |

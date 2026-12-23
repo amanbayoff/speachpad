@@ -52,8 +52,13 @@ Filename: "{app}\SpeechPad.exe"; Description: "{cm:LaunchProgram,SpeechPad}"; Fl
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SpeechPad.exe"; Flags: runhidden; RunOnceId: "Stop"
 
 [UninstallDelete]
-; Updates add files the setup does not know about.
-Type: filesandordirs; Name: "{app}"
+; Updates add files the setup does not know about. Never delete {app} itself: the user may have chosen a folder
+; that also holds other things. An empty folder is removed by the uninstaller.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\*.old-version"
+Type: files; Name: "{app}\files.json"
+Type: files; Name: "{app}\update.journal"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);
