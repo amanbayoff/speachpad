@@ -1,10 +1,12 @@
 """Global hotkey through RegisterHotKey: no keyboard hook, so no work while idle."""
 
 import ctypes
+import logging
 import sys
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, Signal
 
+log = logging.getLogger(__name__)
 WM_HOTKEY = 0x0312
 MOD = {"Alt": 1, "Ctrl": 2, "Shift": 4, "Win": 8}
 _NOREPEAT = 0x4000
@@ -83,6 +85,7 @@ class Hotkey(QObject):
             return False
         modifiers, vk = combination
         self._registered = bool(ctypes.windll.user32.RegisterHotKey(None, 1, modifiers | _NOREPEAT, vk))
+        log.info("Hotkey %s: %s", text, "registered" if self._registered else "refused by Windows")
         return self._registered
 
     def unregister(self) -> None:

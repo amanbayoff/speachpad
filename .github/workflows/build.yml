@@ -3,7 +3,7 @@ on:
   push:
     branches: ["claude/**", main]
     tags: ["v*"]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", ".github/workflows/probe.yml", ".github/workflows/models.yml"]
 permissions:
   contents: write
 concurrency:
