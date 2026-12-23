@@ -43,16 +43,37 @@ def parse(text: str) -> tuple[int, int] | None:
     return sum(MOD[m] for m in set(modifiers)), _CODES[key]
 
 
-class Hotkey(QObject, QAbstractNativeEventFilter):
+class _Filter(QAbstractNativeEventFilter):
+    """Catches WM_HOTKEY in the message loop of the app.
+
+    It must be a class of its own: PySide6 never calls the filter of a class that is also a `QObject`.
+    """
+
+    def __init__(self, action):
+        super().__init__()
+        self._action = action
+
+    def nativeEventFilter(self, _kind, message):  # noqa: N802
+        """Called by Qt for every message of the thread."""
+        from ctypes import wintypes
+
+        if message and wintypes.MSG.from_address(int(message)).message == WM_HOTKEY:
+            self._action()
+            return True, 0
+        return False, 0
+
+
+class Hotkey(QObject):
     """One global hotkey."""
 
     pressed = Signal()
 
     def __init__(self):
-        QObject.__init__(self)
-        QAbstractNativeEventFilter.__init__(self)
+        super().__init__()
         self._registered = False
-        QCoreApplication.instance().installNativeEventFilter(self)
+        if sys.platform == "win32":
+            self._filter = _Filter(self.pressed.emit)
+            QCoreApplication.instance().installNativeEventFilter(self._filter)
 
     def register(self, text: str) -> bool:
         """Replace the hotkey. Returns False when another program already uses it."""
@@ -69,13 +90,3 @@ class Hotkey(QObject, QAbstractNativeEventFilter):
         if self._registered:
             ctypes.windll.user32.UnregisterHotKey(None, 1)
             self._registered = False
-
-    def nativeEventFilter(self, _kind, message):  # noqa: N802
-        """Catch WM_HOTKEY in the message loop of the app."""
-        if self._registered and message:
-            from ctypes import wintypes
-
-            if wintypes.MSG.from_address(int(message)).message == WM_HOTKEY:
-                self.pressed.emit()
-                return True, 0
-        return False, 0
