@@ -85,7 +85,8 @@ class MainWindow(QMainWindow):
             menu.addWidget(item)
             self.stack.addWidget(QWidget())
         menu.addStretch(1)
-        self.group.idClicked.connect(self.open)
+        # `toggled`, not `clicked`: screen readers only toggle the button.
+        self.group.idToggled.connect(lambda index, on: on and self.open(index))
         layout.addWidget(side)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(body)

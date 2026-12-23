@@ -81,13 +81,13 @@ def window(title: str = "SpeechPad", seconds: float = 40):
 
 
 def click(parent, text: str, kind: str = "Button") -> None:
-    """Press a button by its text. The entries of the side bar are of the kind `RadioButton`."""
+    """Press a button by its text. The entries of the side bar are of the kind `CheckBox`."""
     item = parent.child_window(title_re=rf"\s*{re.escape(text)}\s*", control_type=kind)
     item.wait("exists enabled visible", timeout=30)
     if kind == "Button":
         item.invoke()
     else:
-        item.select()
+        item.toggle()
 
 
 def hotkey() -> None:
@@ -201,7 +201,7 @@ def dictation() -> None:
     click(main, "Отменить последнее")
     until(lambda: len(text()) == len(first), 10)
     check("undo removed the last text only", text() == first, repr(text()))
-    click(main, "Система", "RadioButton")
+    click(main, "Система", "CheckBox")
     until(lambda: False, 1.5)
     picture("system")
     click(main, "Освободить память сейчас")
@@ -227,6 +227,10 @@ def update() -> None:
     """Move to a newer version through the buttons of the program."""
     log = DATA / "speechpad.log"
     log.unlink(missing_ok=True)
+    settings = DATA / "settings.json"  # The program looks for updates once a day; let it look again.
+    values = json.loads(settings.read_text(encoding="utf-8"))
+    values["last_update_check"] = ""
+    settings.write_text(json.dumps(values), encoding="utf-8")
     start(SPEECHPAD_UPDATE_URL=os.environ["TEST_MANIFEST"])
     offer = window("Доступно обновление", 30)
     picture("update-offer")
