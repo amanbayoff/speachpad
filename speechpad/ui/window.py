@@ -299,6 +299,7 @@ class Wizard(QDialog):
         test.addStretch(1)
         app.installer.finished.connect(lambda _: self._buttons())
         self._go(0)
+        self.base.load.setFocus()
 
     def _step(self, title: str, text: str) -> QVBoxLayout:
         page = QWidget()

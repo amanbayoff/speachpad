@@ -69,7 +69,12 @@ def start(**environment) -> subprocess.Popen:
 
 def window(title: str = "SpeechPad", seconds: float = 40):
     """Find a window of the program."""
-    found = wait(lambda: next((w for w in Desktop(backend="uia").windows() if w.window_text() == title), None), seconds)
+    found = wait(
+        lambda: next(
+            (w for w in Desktop(backend="win32").windows(visible_only=True) if w.window_text() == title), None
+        ),
+        seconds,
+    )
     check(f"window «{title}» is open", found is not None)
     return Desktop(backend="uia").window(handle=found.handle)
 

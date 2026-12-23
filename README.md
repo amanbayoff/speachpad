@@ -1,1 +1,65 @@
-# speachpad
+# SpeechPad
+
+Windows 11 uchun oflayn diktovka: tugmani bosasiz, gapirasiz, yana bosasiz — matn kursor turgan joyga yoziladi.
+Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan tashqariga chiqmaydi.
+
+## O'rnatish
+
+1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan `SpeechPad-…-setup.exe` faylini yuklab oling va oching. Administrator huquqi kerak emas.
+2. Windows "SmartScreen" ogohlantirsa: **Подробнее → Выполнить в любом случае**. Dastur pullik sertifikat bilan imzolanmagan, shuning uchun bu oyna chiqadi.
+3. Birinchi ochilishda dastur modelni (≈0,8 GB) o'zi yuklaydi. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
+4. Mikrofon va tugmani tanlang, sinab ko'ring.
+
+**Talab:** 64-bitli Windows 10 (2004) yoki 11, 4 GB RAM (8 GB tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
+
+## Ishlatish
+
+| Nima | Qanday |
+|---|---|
+| Yozishni boshlash va tugatish | `Ctrl+Alt+Space` (**Основные** bo'limida o'zgaradi) |
+| Yangi qator, nuqta, vergul | gap ichida ayting: "yangi qator", "nuqta", "vergul" / «новая строка», «точка» / «жаңа жол», «нүкте» |
+| Oxirgi matnni o'chirish | alohida ayting: "o'chir" / «удали» / «өшір», yoki **Отменить последнее** |
+| O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Основные** |
+| Ism va atamalar | **Команды → Личный словарь** |
+| Audio yoki videodan matn | **Файлы** bo'limiga faylni tashlang, TXT, DOCX yoki SRT qilib saqlang |
+| Xotirani bo'shatish | **Система → Освободить память сейчас**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
+
+Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
+
+### Videokarta (ixtiyoriy)
+
+NVIDIA kartasi bo'lsa, **Система → Модели** bo'limida qo'shimcha paketni (≈3,1 GB) yuklash mumkin. U faqat tezlikni oshiradi: o'lchovda CPU va GPU modellarining aniqligi bir xil chiqdi. Videokarta xato bersa, dastur o'zi CPU'ga o'tadi.
+
+### Yangilanish
+
+Dastur kuniga bir marta yangi versiyani tekshiradi (**О программе** bo'limida o'chiriladi) va faqat o'zgargan fayllarni yuklaydi. Model qayta yuklanmaydi. Keyin nima yangilangani haqida oyna chiqadi.
+
+## Bilib qo'ying
+
+- Til tanlovi model uchun ko'rsatma, qat'iy filtr emas: belgilanmagan tilda gapirsangiz ham, u matn yozishi mumkin.
+- Administrator nomidan ochilgan dasturlarga Windows matn qo'yishga ruxsat bermaydi. Matnni SpeechPad oynasidan nusxalang.
+- Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Система** bo'limida o'zgaradi.
+
+## O'lchovlar
+
+| | Natija |
+|---|---|
+| Xato so'zlar (FLEURS, har tilda 12 ta raqamsiz namuna) | uz 6,4 %, kk 1,4 %, ru 1,5 % |
+| Tezlik, 4 yadroli server CPU | 10 s nutq ≈ 0,35 s |
+| Modelni xotiraga yuklash | ≈ 2,6 s |
+| Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
+
+Namunalar kam, shuning uchun foizlar taxminiy. GPU tezligi va VRAM o'lchanmagan.
+
+## Dasturchilar uchun
+
+```
+pip install -r <(python scripts/requirements.py) pytest ruff
+python scripts/fetch_assets.py
+python -m speechpad
+pytest
+```
+
+Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml` va `speechpad/changelog.json`ni yangilang, `v…` tegini qo'ying.
+
+Foydalanilgan: [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) (MIT), uning [ONNX versiyasi](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx) (MIT), onnx-asr (MIT), Silero VAD (MIT), ONNX Runtime (MIT), Qt/PySide6 (LGPL), FFmpeg/PyAV (LGPL/BSD). Sinov audiolari: Google FLEURS (CC BY 4.0).

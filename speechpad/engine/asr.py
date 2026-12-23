@@ -7,10 +7,13 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
+import psutil
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 
 SAMPLE_RATE = 16_000
+# With 8 GB or less the model takes 220 MB less and is about 25 % slower.
+SMALL_RAM = 8.5 * 2**30
 PREFIX = "multilingual_v2_rnnt"
 
 
@@ -28,14 +31,17 @@ class Word:
 
 
 def cpu_options(threads: int) -> ort.SessionOptions:
-    """Session options tuned for a desktop app: no busy waiting between requests."""
+    """Session options tuned for a desktop app."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
     options.log_severity_level = 3
-    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    # Threads wait actively inside a request (about 15 % faster) and sleep right after it.
+    options.add_session_config_entry("session.force_spinning_stop", "1")
     # The arena keeps the largest buffer it ever needed; without it memory falls back after long audio.
     options.enable_cpu_mem_arena = False
+    if psutil.virtual_memory().total < SMALL_RAM:
+        options.add_session_config_entry("session.disable_prepacking", "1")
     return options
 
 

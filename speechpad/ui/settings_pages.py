@@ -249,9 +249,7 @@ class SystemPage(Page):
         card = Card("Модели")
         self.packs = [
             PackRow(app, packs.BASE, "Нужна для работы. После загрузки интернет не требуется."),
-            PackRow(
-                app, packs.GPU, "Необязательно. Для видеокарт NVIDIA с памятью от 4 ГБ: полная точность и скорость."
-            ),
+            PackRow(app, packs.GPU, "Необязательно. Для видеокарт NVIDIA с памятью от 4 ГБ: быстрее, точность та же."),
         ]
         card.add(*self.packs)
         self.body.addWidget(card)
