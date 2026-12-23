@@ -33,6 +33,11 @@ jobs:
           seen = []
           def run(name, f=keys):
               seen.clear(); QTimer.singleShot(300, f); QTimer.singleShot(1500, qt.quit); qt.exec(); print("RESULT", name, seen, flush=True)
+          class Truth(QAbstractNativeEventFilter):
+              def nativeEventFilter(self, kind, message):
+                  if not seen: seen.append(("bool of the pointer", bool(message), int(message) != 0))
+                  return False, 0
+          t = Truth(); qt.installNativeEventFilter(t)
           a = hotkey.Hotkey(); a.pressed.connect(lambda: seen.append("signal")); a.register("Ctrl+Alt+Space")
           run("class alone")
           b = hotkey._Filter(lambda: seen.append("lambda")); qt.installNativeEventFilter(b)

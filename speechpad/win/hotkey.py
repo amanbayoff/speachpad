@@ -46,10 +46,7 @@ def parse(text: str) -> tuple[int, int] | None:
 
 
 class _Filter(QAbstractNativeEventFilter):
-    """Catches WM_HOTKEY in the message loop of the app.
-
-    It must be a class of its own: PySide6 never calls the filter of a class that is also a `QObject`.
-    """
+    """Catches WM_HOTKEY in the message loop of the app."""
 
     def __init__(self, action):
         super().__init__()
@@ -59,7 +56,8 @@ class _Filter(QAbstractNativeEventFilter):
         """Called by Qt for every message of the thread."""
         from ctypes import wintypes
 
-        if message and wintypes.MSG.from_address(int(message)).message == WM_HOTKEY:
+        # Do not test `message` itself: the pointer object of PySide6 is always false.
+        if wintypes.MSG.from_address(int(message)).message == WM_HOTKEY:
             self._action()
             return True, 0
         return False, 0
