@@ -64,14 +64,18 @@ jobs:
       - name: Test the first start and the download of the model
         run: python scripts/windows_test.py $env:EXE first-start
       - name: Test dictation without internet
+        if: ${{ !cancelled() && env.EXE }}
         run: |
           New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
           python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
           $env:TEST_WAV = "$PWD\mic.wav"
           python scripts/windows_test.py $env:EXE dictation
-          if ($LASTEXITCODE) { exit 1 }
+          $code = $LASTEXITCODE
           Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          exit $code
       - name: Test the delta update
+        if: ${{ !cancelled() && env.EXE }}
         run: |
           Copy-Item out/files/manifest.json now.json
           (Get-Content speechpad/__init__.py -Raw) -replace 'VERSION = ".*"', 'VERSION = "99.0.0"' | Set-Content speechpad/__init__.py
@@ -86,6 +90,7 @@ jobs:
           git checkout speechpad
           exit $code
       - name: Uninstall
+        if: ${{ !cancelled() && env.EXE }}
         run: |
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5

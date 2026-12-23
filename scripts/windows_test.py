@@ -9,6 +9,7 @@ import ctypes
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -79,11 +80,14 @@ def window(title: str = "SpeechPad", seconds: float = 40):
     return Desktop(backend="uia").window(handle=found.handle)
 
 
-def click(parent, text: str) -> None:
-    """Press a button by its text."""
-    item = parent.child_window(title=text, control_type="Button")
+def click(parent, text: str, kind: str = "Button") -> None:
+    """Press a button by its text. The entries of the side bar are of the kind `RadioButton`."""
+    item = parent.child_window(title_re=rf"\s*{re.escape(text)}\s*", control_type=kind)
     item.wait("exists enabled visible", timeout=30)
-    item.invoke()
+    if kind == "Button":
+        item.invoke()
+    else:
+        item.select()
 
 
 def hotkey() -> None:
@@ -197,7 +201,7 @@ def dictation() -> None:
     click(main, "Отменить последнее")
     until(lambda: len(text()) == len(first), 10)
     check("undo removed the last text only", text() == first, repr(text()))
-    click(main, "  Система")
+    click(main, "Система", "RadioButton")
     until(lambda: False, 1.5)
     picture("system")
     click(main, "Освободить память сейчас")
