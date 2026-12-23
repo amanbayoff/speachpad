@@ -10,6 +10,7 @@ models/
 *.onnx.data
 *.wav
 *.ogg
+!speechpad/assets/sample.ogg
 *.flac
 *.mp3
 .pytest_cache/

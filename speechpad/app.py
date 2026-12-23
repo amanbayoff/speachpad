@@ -1,0 +1,414 @@
+"""The controller: connects the microphone, the engine, the windows and the settings."""
+
+import logging
+import math
+import sys
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+import psutil
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
+
+from speechpad import VERSION, audio, packs, updater
+from speechpad.config import Settings
+from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
+from speechpad.history import History
+from speechpad.languages import LANGUAGES
+from speechpad.paths import data_dir, models_folder
+from speechpad.text.pipeline import finish
+from speechpad.win import desktop
+from speechpad.win.hotkey import Hotkey
+
+log = logging.getLogger(__name__)
+MIN_SECONDS = 0.3
+
+
+@dataclass
+class _Job:
+    window: int = 0
+    audio: object = None
+    done: object = None  # A test recording gives its text to this function and to nobody else.
+
+
+@dataclass
+class _Typed:
+    window: int
+    text: str
+
+
+@dataclass
+class Last:
+    """The newest result for the home page."""
+
+    text: str = ""
+    at: datetime | None = None
+    typed: list = field(default_factory=list)
+
+
+class App(QObject):
+    """State of the program. Pages read it and call its methods."""
+
+    status_changed = Signal()
+    result_ready = Signal(str)
+    history_changed = Signal()
+    settings_changed = Signal()
+    notice = Signal(str, str)
+    model_needed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.settings = Settings()
+        self.history = History()
+        self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+        self.recorder = audio.Recorder()
+        self.engine = Engine(str(models_folder()), str(data_dir() / "speechpad.log"))
+        self.engine.set_device(self.settings["device"])
+        self.installer = packs.Installer()
+        self.updater = updater.Updater(updater.program_folder())
+        self.hotkey = Hotkey()
+        self.last = Last()
+        self.cpu_only_reason = ""
+        self._jobs: dict[int, _Job] = {}
+        self._target = _Job()
+
+        self.engine.state_changed.connect(self._on_engine_state)
+        self.engine.result.connect(self._on_result)
+        self.engine.failed.connect(self._on_failed)
+        self.engine.fallback.connect(self._on_fallback)
+        self.hotkey.pressed.connect(self.toggle)
+        self.installer.finished.connect(self._on_pack)
+
+        # Every timer below runs only while it is needed: an idle program does nothing.
+        self._unload_timer = QTimer(self, singleShot=True, timeout=self._unload_when_free)
+        self._watch_timer = QTimer(self, interval=3000, timeout=self._watch)
+        self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
+
+    # Recording ---------------------------------------------------------------------------------
+
+    @property
+    def recording(self) -> bool:
+        """Whether the microphone is on."""
+        return self.recorder.active
+
+    @property
+    def status(self) -> str:
+        """`recording`, `working`, `loading`, `missing` or `ready`."""
+        if self.recording:
+            return "recording"
+        if self._jobs:
+            return "loading" if self.engine.state == LOADING else "working"
+        if self.engine.state == LOADING:
+            return "loading"
+        return "ready" if packs.installed(packs.BASE) else "missing"
+
+    def toggle(self) -> None:
+        """The hotkey and the big button: start or stop."""
+        self.stop_recording() if self.recording else self.start_recording()
+
+    def start_recording(self, done=None) -> bool:
+        """Turn the microphone on. The model loads at the same time if it is not in memory."""
+        if self.recording:
+            return False
+        if not packs.installed(packs.BASE):
+            self.model_needed.emit()
+            return False
+        audio.stop_playing()
+        window = desktop.foreground()
+        self._target = _Job(window=0 if desktop.is_ours(window) else window, done=done)
+        try:
+            self.recorder.start(self.settings["microphone"])
+        except audio.MicrophoneError as error:
+            self.notice.emit(str(error), "error")
+            return False
+        self._unload_timer.stop()
+        self._prepare_engine()
+        if self.settings["sound"]:
+            audio.signal("start")
+        self._record_timer.start()
+        self.status_changed.emit()
+        return True
+
+    def stop_recording(self) -> None:
+        """Turn the microphone off and recognise what was said."""
+        if not self.recording:
+            return
+        self._record_timer.stop()
+        samples = self.recorder.stop()
+        if self.settings["sound"]:
+            audio.signal("stop")
+        job = self._target
+        if len(samples) < MIN_SECONDS * audio.RATE:
+            if job.done:
+                job.done("")
+            self._restart_unload_timer()
+        else:
+            if self.settings["audio_days"] and not job.done:
+                job.audio = self.history.new_audio_path()
+            number = self.engine.dictate(
+                samples.tobytes(), self.language_code(), self.settings["output"] == "e2e", str(job.audio or "") or None
+            )
+            self._jobs[number] = job
+        self.status_changed.emit()
+
+    def _while_recording(self) -> None:
+        if self.recorder.lost:
+            self.notice.emit("Микрофон отключён. Запись остановлена.", "error")
+            self.stop_recording()
+        self.status_changed.emit()
+
+    def language_code(self) -> str:
+        """What the model is told about the language: one code or all enabled ones."""
+        chosen = self.settings["languages"] if self.settings["auto_language"] else [self.settings["language"]]
+        return "auto" if len(chosen) == len(LANGUAGES) else "-".join(chosen)
+
+    # Results -----------------------------------------------------------------------------------
+
+    def _on_result(self, number: int, raw: str, seconds: float, took: float) -> None:
+        job = self._jobs.pop(number, None)
+        log.info("Recognised %.1f s of audio in %.2f s on %s", seconds, took, self.engine.device)
+        self._restart_unload_timer()
+        if job is None:
+            return
+        if job.done:
+            job.done(finish(raw, {**self.settings, "commands_enabled": False}).text)
+            self.status_changed.emit()
+            return
+        result = finish(raw, self.settings)
+        if result.action == "undo":
+            self.undo()
+        elif result.action == "copy":
+            self.copy_last()
+        elif result.text:
+            self.last.text, self.last.at = result.text, datetime.now()
+            self._type(result.text, job.window)
+            self.history.add(result.text, result.lang, result.words, job.audio)
+            self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+            self.result_ready.emit(result.text)
+            self.history_changed.emit()
+        else:
+            self.notice.emit("Речь не распознана", "info")
+        self.status_changed.emit()
+
+    def _type(self, text: str, window: int) -> None:
+        """Put the text where the cursor is now. Inside our own window the page shows it instead."""
+        now = desktop.foreground()
+        if desktop.is_ours(now) and window and desktop.activate(window):
+            now = window
+        if not now or desktop.is_ours(now):
+            return
+        typed = self.last.typed
+        if text[0] in ".,!?:;\n" and typed and typed[-1].window == now and typed[-1].text.endswith(" "):
+            desktop.erase(1)
+            typed[-1].text = typed[-1].text[:-1]
+        if not text.endswith("\n"):
+            text += " "  # The next phrase continues after a space.
+        if desktop.insert(text):
+            typed.append(_Typed(now, text))
+            del typed[:-20]
+        else:
+            self.notice.emit("Windows не разрешила вставку. Текст можно скопировать в окне программы.", "error")
+
+    @property
+    def can_undo(self) -> bool:
+        """Whether there is inserted text to take back."""
+        return bool(self.last.typed)
+
+    def undo(self) -> None:
+        """Take back the last inserted text."""
+        if not self.last.typed:
+            return
+        typed = self.last.typed.pop()
+        if desktop.foreground() != typed.window and not desktop.activate(typed.window):
+            self.notice.emit("Окно, куда был вставлен текст, закрыто", "info")
+        else:
+            desktop.erase(len(typed.text))
+        self.status_changed.emit()
+
+    def copy_last(self) -> None:
+        """Copy the last result."""
+        if self.last.text:
+            QGuiApplication.clipboard().setText(self.last.text)
+
+    def _on_failed(self, number: int, message: str) -> None:
+        job = self._jobs.pop(number, None)
+        self._restart_unload_timer()
+        if job is not None:
+            if job.done:
+                job.done("")
+            self.notice.emit(f"Не удалось распознать речь: {message}", "error")
+        self.status_changed.emit()
+
+    # Model in memory ---------------------------------------------------------------------------
+
+    def _prepare_engine(self) -> None:
+        avoided = self.engine.avoid_gpu
+        self.engine.avoid_gpu = self.settings["free_gpu_fullscreen"] and desktop.fullscreen()
+        if avoided and not self.engine.avoid_gpu and not self.engine.busy:
+            self.engine.unload()  # The game is over: the next load may use the GPU again.
+        self.engine.load()
+
+    def load_model(self) -> None:
+        """Load the model now, if it is downloaded."""
+        if packs.installed(packs.BASE):
+            self._prepare_engine()
+
+    def free_memory(self) -> None:
+        """The button "free memory now"."""
+        if self._in_use():
+            self.notice.emit("Сейчас идёт распознавание. Память освободится после него.", "info")
+        else:
+            self.engine.unload()
+
+    def _in_use(self) -> bool:
+        return self.recording or self.engine.busy
+
+    def _on_engine_state(self, state: str) -> None:
+        if state == READY:
+            self._restart_unload_timer()
+        elif state == UNLOADED:
+            self._unload_timer.stop()
+        self._update_watch()
+        self.status_changed.emit()
+
+    def _update_watch(self) -> None:
+        gpu = self.engine.device == "gpu" and self.settings["free_gpu_fullscreen"]
+        wanted = self.engine.state != UNLOADED and (gpu or self.settings["ram_unload"])
+        self._watch_timer.start() if wanted else self._watch_timer.stop()
+
+    def _restart_unload_timer(self) -> None:
+        minutes = self.settings["unload_minutes"]
+        if minutes and self.engine.state != UNLOADED:
+            self._unload_timer.start(minutes * 60_000)
+        else:
+            self._unload_timer.stop()
+
+    def _unload_when_free(self) -> None:
+        if self._in_use():
+            self._restart_unload_timer()
+        else:
+            log.info("Model unloaded: not used for %d minutes", self.settings["unload_minutes"])
+            self.engine.unload()
+
+    def _watch(self) -> None:
+        if self._in_use() or self.engine.state != READY:
+            return
+        if self.engine.device == "gpu" and self.settings["free_gpu_fullscreen"] and desktop.fullscreen():
+            log.info("Model unloaded: full-screen program")
+            self.engine.unload()
+        elif self.settings["ram_unload"] and psutil.virtual_memory().percent >= self.settings["ram_percent"]:
+            log.info("Model unloaded: memory is over %d%%", self.settings["ram_percent"])
+            self.engine.unload()
+
+    def _on_fallback(self, reason: str) -> None:
+        self.cpu_only_reason = reason
+        self.notice.emit("GPU недоступен. Выполнено переключение на CPU.\n" + reason, "warning")
+
+    def _on_pack(self, key: str) -> None:
+        if key == packs.GPU.key:
+            self.engine.set_device(self.settings["device"])
+        elif self.settings["load"] == "start":
+            self.load_model()
+        self.status_changed.emit()
+
+    # Settings ----------------------------------------------------------------------------------
+
+    def change(self, **values) -> None:
+        """Save settings and apply them at once."""
+        self.settings.change(**values)
+        if "device" in values:
+            self.engine.set_device(values["device"])
+        if "unload_minutes" in values:
+            self._restart_unload_timer()
+        if "ram_unload" in values or "free_gpu_fullscreen" in values:
+            self._update_watch()
+        if "audio_days" in values or "text_days" in values:
+            self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+            self.history_changed.emit()
+        self.settings_changed.emit()
+
+    def set_languages(self, languages: list[str]) -> None:
+        """Enable languages; the current one must stay among them."""
+        current = self.settings["language"]
+        self.change(languages=languages, language=current if current in languages else languages[0])
+
+    def set_hotkey(self, text: str) -> str:
+        """Try a new hotkey. Returns an error text or an empty string."""
+        if not text:
+            return "Нужна клавиша F1–F24 или сочетание с Ctrl, Alt или Win"
+        if self.hotkey.register(text) or sys.platform != "win32":
+            self.change(hotkey=text)
+            return ""
+        self.hotkey.register(self.settings["hotkey"])
+        return f"{text} уже занято другой программой"
+
+    def import_settings(self, path: str) -> None:
+        """Load settings from a file. Raises `ValueError`."""
+        done = self.settings["wizard_done"]
+        self.settings.import_from(path)
+        self.settings["wizard_done"] = done or self.settings["wizard_done"]
+        self.settings.save()
+        self.engine.set_device(self.settings["device"])
+        if not self.hotkey.register(self.settings["hotkey"]) and sys.platform == "win32":
+            self.notice.emit(f"Клавиша {self.settings['hotkey']} занята. Выберите другую.", "error")
+        self.settings_changed.emit()
+
+    # Start and end -----------------------------------------------------------------------------
+
+    def started(self) -> None:
+        """Called once the window exists."""
+        if not self.hotkey.register(self.settings["hotkey"]) and sys.platform == "win32":
+            self.notice.emit(
+                f"Клавиша {self.settings['hotkey']} занята другой программой. Выберите другую в разделе «Основные».", "error"
+            )
+        if self.settings["load"] == "start":
+            self.load_model()
+        if self.settings["check_updates"] and self.settings["last_update_check"] != date.today().isoformat():
+            QTimer.singleShot(5000, self.check_updates)
+
+    def check_updates(self) -> None:
+        """Look for a new version."""
+        self.settings.change(last_update_check=date.today().isoformat())
+        self.updater.check()
+
+    def install_update(self) -> bool:
+        """Swap the program files and start the new version. The caller quits on True."""
+        folder, staging, update = self.updater.folder, self.updater.staging, self.updater.update
+        if self._in_use():
+            self.notice.emit("Дождитесь окончания распознавания", "info")
+            return False
+        self.engine.unload()
+        try:
+            updater.apply(folder, staging, update)
+        except OSError:
+            self.notice.emit("Не удалось заменить файлы. Прежняя версия сохранена.", "error")
+            return False
+        updater.restart(folder)
+        return True
+
+    def news(self) -> dict[str, list[str]]:
+        """Changes to show once after an update; empty on the first start."""
+        old = self.settings["last_version"]
+        if old == VERSION:
+            return {}
+        self.settings.change(last_version=VERSION)
+        if self.updater.folder:
+            updater.clean_up(self.updater.folder)
+            updater.register_version(self.updater.folder)
+        return updater.changes_since(updater.changelog(), old) if old else {}
+
+    def close(self) -> None:
+        """Release everything."""
+        self.recorder.stop()
+        self.installer.cancel()
+        self.updater.cancel()
+        self.hotkey.unregister()
+        self.engine.unload()
+        self.history.close()
+
+
+def megabytes(size: float) -> str:
+    """Format a size in Russian."""
+    if size >= 1000 * 2**20:
+        return f"{size / 2**30:.1f}".replace(".", ",") + " ГБ"
+    return f"{max(1, math.ceil(size / 2**20))} МБ"

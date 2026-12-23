@@ -1,0 +1,128 @@
+"""Settings stored as JSON. Unknown or broken values never stop the app."""
+
+import copy
+import json
+import logging
+import os
+from pathlib import Path
+
+from speechpad.languages import LANGUAGES
+from speechpad.paths import data_dir
+from speechpad.text.commands import ACTIONS, DEFAULT_COMMANDS
+
+log = logging.getLogger(__name__)
+
+DEFAULTS = {
+    "languages": ["uz", "kk", "ru"],
+    "auto_language": True,
+    "language": "uz",
+    "uz_alphabet": "old",
+    "hotkey": "Ctrl+Alt+Space",
+    "output": "e2e",
+    "indicator": True,
+    "sound": True,
+    "close_to_tray": True,
+    "theme": "system",
+    "microphone": "",
+    "device": "auto",
+    "load": "first",
+    "unload_minutes": 15,
+    "ram_unload": False,
+    "ram_percent": 85,
+    "free_gpu_fullscreen": True,
+    "audio_days": 30,
+    "text_days": 30,
+    "commands_enabled": True,
+    "command_languages": ["uz", "ru", "kk"],
+    "commands": DEFAULT_COMMANDS,
+    "dictionary": [],
+    "wizard_done": False,
+    "check_updates": True,
+    "last_update_check": "",
+    "last_version": "",
+}
+_CHOICES = {
+    "uz_alphabet": ("old", "new", "cyrillic"),
+    "output": ("e2e", "raw"),
+    "theme": ("system", "light", "dark"),
+    "device": ("auto", "cpu", "gpu"),
+    "load": ("start", "first"),
+    "unload_minutes": (5, 15, 30, 0),
+    "audio_days": (1, 7, 30, 90, 0),
+    "text_days": (1, 7, 30, 90, 0),
+}
+
+
+def _valid(key: str, value) -> bool:
+    default = DEFAULTS[key]
+    if type(value) is not type(default):
+        return False
+    if key in _CHOICES:
+        return value in _CHOICES[key]
+    if key == "languages":
+        return bool(value) and all(v in LANGUAGES for v in value)
+    if key == "command_languages":
+        return all(v in ("uz", "ru", "kk") for v in value)
+    if key == "language":
+        return value in LANGUAGES
+    if key == "ram_percent":
+        return 50 <= value <= 98
+    fields = {"commands": ("phrase", "action", "lang"), "dictionary": ("heard", "write")}.get(key)
+    if fields:
+        rows_ok = all(isinstance(r, dict) and all(isinstance(r.get(f), str) for f in fields) for r in value)
+        return rows_ok and all(r.get("action", "newline") in ACTIONS for r in value)
+    return True
+
+
+def clean(data: object) -> dict:
+    """Return complete settings, taking only the valid values from `data`."""
+    result = copy.deepcopy(DEFAULTS)
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in DEFAULTS and _valid(key, value):
+                result[key] = value
+    if result["language"] not in result["languages"]:
+        result["language"] = result["languages"][0]
+    return result
+
+
+class Settings(dict):
+    """Settings of the app. Every change is written to disk."""
+
+    def __init__(self, path: Path | None = None):
+        super().__init__()
+        self.path = path or data_dir() / "settings.json"
+        data = None
+        if self.path.exists():
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                log.exception("Settings file is damaged, using defaults")
+        self.update(clean(data))
+
+    def change(self, **values) -> None:
+        """Set values and save."""
+        self.update(values)
+        self.save()
+
+    def save(self) -> None:
+        """Write through a temporary file so a crash cannot leave half a file."""
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(dict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temporary, self.path)
+
+    def export_to(self, path: str) -> None:
+        """Save a copy for another computer."""
+        payload = {"app": "SpeechPad", "settings": dict(self)}
+        Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def import_from(self, path: str) -> None:
+        """Load a copy. Raises `ValueError` when the file is something else."""
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ValueError("Неверный файл настроек") from error
+        if not isinstance(data, dict) or data.get("app") != "SpeechPad" or not isinstance(data.get("settings"), dict):
+            raise ValueError("Неверный файл настроек")
+        self.update(clean(data["settings"]))
+        self.save()
