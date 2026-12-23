@@ -126,6 +126,7 @@ class App(QObject):
         if self.settings["sound"]:
             audio.signal("start")
         self._record_timer.start()
+        log.info("Recording started, engine: %s", self.engine.state)
         self.status_changed.emit()
         return True
 

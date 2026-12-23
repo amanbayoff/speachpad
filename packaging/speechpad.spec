@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 from PyInstaller.utils.win32 import versioninfo as v
 
 root = Path(SPECPATH).parent
@@ -26,6 +26,7 @@ a = Analysis(
         (str(root / "speechpad/assets"), "speechpad/assets"),
         (str(root / "speechpad/ui/icons"), "speechpad/ui/icons"),
         (str(root / "speechpad/changelog.json"), "speechpad"),
+        *collect_data_files("onnx_asr", includes=["**/fbanks.npz"]),
         *copy_metadata("onnx-asr"),
         *copy_metadata("onnxruntime-gpu"),
     ],
