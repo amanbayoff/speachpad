@@ -54,6 +54,11 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" packaging/setup.iss
           if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem out/*.exe | % { "{0}  {1:N1} MiB" -f $_.Name, ($_.Length/1MB) }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeechPad-setup
+          path: out/SpeechPad-*-setup.exe
+          retention-days: 30
       - name: Install
         run: |
           $p = Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /LOG=$env:TEMP\setup.log" -Wait -PassThru

@@ -38,6 +38,7 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**О программе** bo
 
 - Til tanlovi model uchun ko'rsatma, qat'iy filtr emas: belgilanmagan tilda gapirsangiz ham, u matn yozishi mumkin.
 - Administrator nomidan ochilgan dasturlarga Windows matn qo'yishga ruxsat bermaydi. Matnni SpeechPad oynasidan nusxalang.
+- **Отменить последнее** oxirgi matn uzunligicha Backspace bosadi. Diktovkadan keyin o'zingiz yozgan bo'lsangiz, o'sha harflar o'chadi.
 - Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Система** bo'limida o'zgaradi.
 
 ## O'lchovlar
@@ -47,6 +48,10 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**О программе** bo
 | Xato so'zlar (FLEURS, har tilda 12 ta raqamsiz namuna) | uz 6,4 %, kk 1,4 %, ru 1,5 % |
 | Tezlik, 4 yadroli server CPU | 10 s nutq ≈ 0,35 s |
 | Modelni xotiraga yuklash | ≈ 2,6 s |
+| Windows'da birinchi diktovka, model yuklanishi bilan birga | 2,7–5 s |
+| Windows'da keyingi diktovkalar (≈6 s nutq) | 0,3–1,3 s |
+| Windows'da xotira | dastur 141 MB, model yuklanganda yana ≈ 910 MB |
+| Trayda bo'sh turganda CPU | 0 % |
 | Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
 
 Namunalar kam, shuning uchun foizlar taxminiy. GPU tezligi va VRAM o'lchanmagan.
