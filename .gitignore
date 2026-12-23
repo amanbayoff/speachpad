@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+out/
+models/
+*.onnx
+*.onnx.data
+*.wav
+*.ogg
+*.flac
+*.mp3
+.pytest_cache/
+.env

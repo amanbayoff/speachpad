@@ -1,0 +1,26 @@
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/probe.yml"]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - shell: pwsh
+        run: |
+          $o = @()
+          $o += "OS=" + (Get-CimInstance Win32_OperatingSystem).Caption
+          $o += "CPU=" + (Get-CimInstance Win32_Processor).Name + " cores=" + $env:NUMBER_OF_PROCESSORS
+          $o += "RAM=" + [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)
+          $o += "Disks=" + ((Get-PSDrive -PSProvider FileSystem | % { "$($_.Name):$([math]::Round($_.Free/1GB))GB" }) -join ",")
+          $o += "ISCC=" + (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
+          $o += "Session=" + (Get-Process -Id $PID).SessionId + " interactive=" + [Environment]::UserInteractive
+          Add-Type -AssemblyName System.Windows.Forms
+          $o += "Screen=" + [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $o += "Sound=" + ((Get-CimInstance Win32_SoundDevice).Name -join ",")
+          Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll",SetLastError=true)] public static extern bool RegisterHotKey(System.IntPtr h,int id,uint m,uint vk);'
+          $o += "Hotkey_CtrlWinSpace=" + [W.U]::RegisterHotKey([IntPtr]::Zero,1,0x400A,0x20)
+          $o += "Hotkey_CtrlAltSpace=" + [W.U]::RegisterHotKey([IntPtr]::Zero,2,0x4003,0x20)
+          foreach ($l in $o) { Write-Output "::notice::$l" }
