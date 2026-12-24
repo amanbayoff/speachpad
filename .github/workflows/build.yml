@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: ["claude/**", main]
-    paths-ignore: ["**.md", ".github/workflows/probe.yml", ".github/workflows/models.yml"]
+    paths-ignore: ["**.md", ".github/workflows/models.yml"]
 permissions:
   contents: write
 concurrency:
