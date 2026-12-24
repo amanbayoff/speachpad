@@ -1,0 +1,31 @@
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/probe.yml"]
+env:
+  PYTHONUTF8: "1"
+  PYTHONPATH: "."
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - shell: pwsh
+        run: |
+          python scripts/requirements.py > requirements.txt
+          pip install -q -r requirements.txt pytest
+          python scripts/fetch_assets.py
+          $ErrorActionPreference = "Continue"
+          python -X faulthandler -m pytest -q --ignore tests/test_app.py; "RESULT others $LASTEXITCODE"
+          python -X faulthandler -m pytest -q tests/test_app.py; "RESULT app $LASTEXITCODE"
+          foreach ($t in "microphone_test_works","does_not_open","cancelled","held","clear_history","recognise_again","taught","windows_open","new_theme","card","deleting") { python -X faulthandler -m pytest -q tests/test_app.py -k $t | Out-Null; "RESULT $t $LASTEXITCODE" }
+          $env:QT_QPA_PLATFORM = "windows"
+          python -X faulthandler -m pytest -q tests/test_app.py; "RESULT app-real-windows $LASTEXITCODE"
+          exit 0
