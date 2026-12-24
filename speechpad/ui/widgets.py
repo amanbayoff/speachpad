@@ -33,9 +33,26 @@ def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
     return result
 
 
+class Button(QPushButton):
+    """A push button that shows the focus ring only to people who use the keyboard."""
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        """Show the ring."""
+        super().focusInEvent(event)
+        keys = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
+        if event.reason() in keys:
+            restyle(self, ring=True)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        """Hide the ring."""
+        super().focusOutEvent(event)
+        if self.property("ring"):
+            restyle(self, ring=False)
+
+
 def button(text: str, action: Callable, primary: bool = False) -> QPushButton:
     """Create a push button."""
-    result = QPushButton(text)
+    result = Button(text)
     result.setCursor(Qt.CursorShape.PointingHandCursor)
     if primary:
         result.setObjectName("primary")
@@ -84,7 +101,7 @@ class Card(QFrame):
 
     def setting(self, title: str, widget: QWidget, hint: str = "") -> None:
         """Add a line with a title on the left and a control on the right."""
-        if self.body.count() and self.body.itemAt(self.body.count() - 1).layout() is not None:
+        if self.body.count():
             line = QFrame()
             line.setObjectName("line")
             self.body.addWidget(line)
@@ -102,10 +119,37 @@ class Card(QFrame):
         self.body.addLayout(line)
 
 
+class NavButton(Button):
+    """An entry of the side bar. The chosen one has the short accent line of Windows 11."""
+
+    def __init__(self, title: str, picture: str, child: bool = False):
+        super().__init__("  " + title, checkable=True)
+        self.picture = picture
+        self.setObjectName("nav")
+        self.setProperty("child", child)
+        self.setIconSize(QSize(18, 18))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggled.connect(lambda _: self.paint_icon())
+
+    def paint_icon(self) -> None:
+        """Draw the icon in the colours of the theme."""
+        self.setIcon(theme.icon(self.picture, theme.colors["accent" if self.isChecked() else "text"]))
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Add the line."""
+        super().paintEvent(event)
+        if self.isChecked():
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.colors["accent"]))
+            painter.drawRoundedRect(QRectF(0, self.height() / 2 - 8, 3, 16), 1.5, 1.5)
+
+
 class Page(QWidget):
     """A scrollable page with a title."""
 
-    def __init__(self, title: str):
+    def __init__(self, title: str, section: str = ""):
         super().__init__()
         self.setObjectName("page")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -117,12 +161,22 @@ class Page(QWidget):
         content = QWidget()
         content.setObjectName("scrollBody")
         self.body = QVBoxLayout(content)
-        self.body.setContentsMargins(28, 22, 28, 24)
-        self.body.setSpacing(12)
+        self.body.setContentsMargins(32, 22, 32, 28)
+        self.body.setSpacing(10)
         self.title = label(title, "title")
-        self.body.addWidget(self.title)
+        self.head = row(*([label(f"{section}  ›", "crumb")] if section else []), self.title, None)
+        self.body.addLayout(self.head)
+        self.body.addSpacing(4)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+
+    def group(self, title: str, *items) -> Card:
+        """Add a heading and a card below it."""
+        card = Card()
+        card.add(*items)
+        self.body.addWidget(label(title, "group"))
+        self.body.addWidget(card)
+        return card
 
     def shown(self) -> None:
         """Called when the page becomes visible."""
@@ -143,6 +197,13 @@ class Toggle(QCheckBox):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggled.connect(changed)
 
+    def select(self, checked: bool) -> None:
+        """Show a value without a signal."""
+        self.blockSignals(True)
+        self.setChecked(checked)
+        self.blockSignals(False)
+        self.update()
+
     def sizeHint(self) -> QSize:  # noqa: N802
         """Fixed size."""
         return QSize(44, 26)
@@ -157,13 +218,14 @@ class Toggle(QCheckBox):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setOpacity(1.0 if self.isEnabled() else 0.4)
         track = QRectF(2, (self.height() - 20) / 2, 38, 20)
-        painter.setPen(QPen(QColor(theme.colors["text"]), 1.5) if self.hasFocus() else Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme.colors["accent" if self.isChecked() else "off"]))
+        on = self.isChecked()
+        edge = "text" if self.hasFocus() else "accent" if on else "off"
+        painter.setPen(QPen(QColor(theme.colors[edge]), 1.5 if self.hasFocus() else 1))
+        painter.setBrush(QColor(theme.colors["accent" if on else "surface2"]))
         painter.drawRoundedRect(track, 10, 10)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("white"))
-        left = track.right() - 17 if self.isChecked() else track.left() + 3
-        painter.drawEllipse(QRectF(left, track.top() + 3, 14, 14))
+        painter.setBrush(QColor(theme.colors["on" if on else "muted"]))
+        painter.drawEllipse(QRectF(track.right() - 16 if on else track.left() + 4, track.top() + 4, 12, 12))
 
 
 class Choice(QComboBox):
@@ -225,7 +287,7 @@ class MicButton(QAbstractButton):
         if self.hasFocus():
             painter.setPen(QPen(QColor(c["text"]), 2))
         painter.drawEllipse(QRectF(self.rect()).center(), 56, 56)
-        pixmap = theme.icon_pixmap("stop" if self.recording else "mic", "#FFFFFF", 44, filled=self.recording)
+        pixmap = theme.icon_pixmap("stop" if self.recording else "mic", c["on"], 44, filled=self.recording)
         painter.drawPixmap(50, 50, pixmap)
 
     def enterEvent(self, event) -> None:  # noqa: N802

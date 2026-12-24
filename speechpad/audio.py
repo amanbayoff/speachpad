@@ -13,6 +13,19 @@ from speechpad.paths import data_dir
 
 log = logging.getLogger(__name__)
 RATE = 16_000
+HEARD = 0.25  # Loudness of a quiet voice.
+
+
+def loudness(block: np.ndarray) -> float:
+    """Return how loud int16 samples are, from 0 to 1."""
+    volume = float(np.sqrt(np.mean(np.square(block.astype(np.float32) / 32768))) + 1e-7)
+    return min(1.0, max(0.0, (20 * np.log10(volume) + 60) / 50))
+
+
+def heard(samples: np.ndarray) -> bool:
+    """Whether something louder than the noise of the room was recorded."""
+    size = RATE // 20
+    return any(loudness(samples[i : i + size]) > HEARD for i in range(0, len(samples) - size + 1, size))
 
 
 class MicrophoneError(RuntimeError):
@@ -111,8 +124,7 @@ class Recorder:
 
     def _add(self, block: np.ndarray) -> None:
         self._blocks.append(block)
-        loudness = float(np.sqrt(np.mean(np.square(block.astype(np.float32) / 32768))) + 1e-7)
-        self.level = min(1.0, max(0.0, (20 * np.log10(loudness) + 60) / 50))
+        self.level = loudness(block)
 
     def stop(self) -> np.ndarray:
         """Close the microphone and return the samples."""

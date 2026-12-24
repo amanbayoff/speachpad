@@ -1,4 +1,4 @@
-"""Downloadable parts: the recognition model and the optional GPU support."""
+"""Downloadable parts: the model for the processor and the model for an NVIDIA card. One of them is enough."""
 
 import logging
 import shutil
@@ -52,22 +52,22 @@ def _model(name: str, size: int, checksum: str) -> Item:
     return Item(name, size, checksum, (_GH + name, _HF + name))
 
 
+# Vocabularies and the tiny text heads. They run on the processor with both models, so both packs need them.
+_SHARED = (
+    _model("config.json", 747, "4fcfd475591690a69ac45701efe44d12f435f7db12fef2200a80d88dc0699bdb"),
+    _model(f"{_M}_vocab.txt", 19337, "8e05edeb24ce4146c7d922dc99897acc46f31be5e869206c6af85bafdc5f4577"),
+    _model(f"{_M}_e2e_vocab.txt", 40401, "0d6873073f5ba056dcd2ecd57654f27ff84c2474c7b399b6d39a9dfecdf533f1"),
+    _model(f"{_M}_decoder.int8.onnx", 3439257, "48a0f5a4f59e8e3d1fbc906d67fcab1199e569359ed65857e25023da5800af07"),
+    _model(f"{_M}_joint.int8.onnx", 1116240, "b2ba3af535d66f78ad18ef1177b873760d2c2a83e4835f17b0ca8ea4e53a90f4"),
+    _model(f"{_M}_e2e_decoder.int8.onnx", 5999257, "962c905310387da180527fc46c5ede8b603faf8877a30a7f5e1a60236dfdb52e"),
+    _model(f"{_M}_e2e_joint.int8.onnx", 1775018, "67cbbafbd22625012f25bce351add925f62cff7bfb7b73238676a5a57374cd92"),
+)
 BASE = Pack(
     "base",
     "1",
-    "Модель распознавания (для процессора)",
+    "Модель для процессора",
     (
-        _model("config.json", 747, "4fcfd475591690a69ac45701efe44d12f435f7db12fef2200a80d88dc0699bdb"),
-        _model(f"{_M}_vocab.txt", 19337, "8e05edeb24ce4146c7d922dc99897acc46f31be5e869206c6af85bafdc5f4577"),
-        _model(f"{_M}_e2e_vocab.txt", 40401, "0d6873073f5ba056dcd2ecd57654f27ff84c2474c7b399b6d39a9dfecdf533f1"),
-        _model(f"{_M}_decoder.int8.onnx", 3439257, "48a0f5a4f59e8e3d1fbc906d67fcab1199e569359ed65857e25023da5800af07"),
-        _model(f"{_M}_joint.int8.onnx", 1116240, "b2ba3af535d66f78ad18ef1177b873760d2c2a83e4835f17b0ca8ea4e53a90f4"),
-        _model(
-            f"{_M}_e2e_decoder.int8.onnx", 5999257, "962c905310387da180527fc46c5ede8b603faf8877a30a7f5e1a60236dfdb52e"
-        ),
-        _model(
-            f"{_M}_e2e_joint.int8.onnx", 1775018, "67cbbafbd22625012f25bce351add925f62cff7bfb7b73238676a5a57374cd92"
-        ),
+        *_SHARED,
         _model(
             f"{_M}_encoder.int8.onnx", 796124069, "dc27136594f12c6584ce9f71e24a09c915056586fb4fdcf124044fd237e3b5cf"
         ),
@@ -84,8 +84,9 @@ def _wheel(name: str, size: int, checksum: str, folder: str, *files: str) -> Ite
 GPU = Pack(
     "gpu",
     "1",
-    "Ускорение на видеокарте NVIDIA",
+    "Модель для видеокарты NVIDIA",
     (
+        *_SHARED,
         _model(
             f"{_M}_encoder.fp16.onnx", 1543353534, "0da500223a3413d37dd16dd17312b95b7aad0637c50adce2922e0715a242d662"
         ),
@@ -159,11 +160,33 @@ def installed(pack: Pack) -> bool:
         return False
 
 
+def remaining(pack: Pack) -> int:
+    """Bytes that still have to be downloaded: a file the other pack already brought is not needed again."""
+    folder, unpacked = models_folder(), _was_unpacked(pack)
+    return sum(
+        i.size
+        for i in pack.items
+        if not (unpacked if i.members else (folder / i.name).exists() and (folder / i.name).stat().st_size == i.size)
+    )
+
+
+def _was_unpacked(pack: Pack) -> bool:
+    """Whether the libraries of an earlier complete installation are still there."""
+    try:
+        done = (models_folder() / f"{pack.key}.ok").read_text() == pack.revision
+    except OSError:
+        return False
+    return done and all((cuda_folder() / m.rsplit("/", 1)[1]).exists() for i in pack.items for m in i.members)
+
+
 def remove(pack: Pack) -> None:
-    """Delete the files of a pack."""
+    """Delete the files of a pack, but not those another installed pack needs too."""
     folder = models_folder()
+    keep = {i.name for other in PACKS.values() if other != pack and installed(other) for i in other.items}
     (folder / f"{pack.key}.ok").unlink(missing_ok=True)
     for item in pack.items:
+        if item.name in keep:
+            continue
         for name in (item.name, item.name + ".part"):
             (folder / name).unlink(missing_ok=True)
     if pack is GPU:
@@ -184,11 +207,11 @@ def install(pack: Pack, progress=lambda done, total: None, stop: threading.Event
     if shutil.disk_usage(folder).free < needed_space(pack) - have:
         gigabytes = needed_space(pack) / 2**30
         raise net.DownloadError(f"Недостаточно места на диске: нужно {gigabytes:.1f} ГБ")
-    before = 0
+    before, unpacked = 0, _was_unpacked(pack)
     for item in pack.items:
         archive = folder / item.name
         ready = archive.with_name(archive.name + ".ok")
-        if not (item.members and ready.exists()):
+        if not (item.members and (unpacked or ready.exists())):
             net.fetch(
                 list(item.urls), archive, item.sha256, item.size, lambda n, b=before: progress(b + n, pack.size), stop
             )

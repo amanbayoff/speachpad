@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from speechpad.languages import guess_language
 from speechpad.text.commands import apply_commands, apply_dictionary
-from speechpad.text.translit import latin_to_cyrillic, old_to_new
+from speechpad.text.translit import cyrillic_to_latin, latin_to_cyrillic, new_to_old, old_to_new
 
 
 @dataclass
@@ -26,6 +26,18 @@ def finish(raw_text: str, settings: dict) -> Result:
         text, action = apply_commands(text, settings["commands"], settings["command_languages"], e2e)
     words = len(text.split())
     return Result(uzbek(text, settings["uz_alphabet"]) if lang == "uz" else text, lang, action, words)
+
+
+def spelling(seen: str, write: str, lang: str, alphabet: str) -> tuple[str, str]:
+    """Return how the model itself wrote a word of a finished text, and the correction in the letters of that text.
+
+    The dictionary is applied before the Uzbek alphabet, so it compares with the old Latin of the model.
+    """
+    if lang != "uz":
+        return seen, write
+    if any("\u0400" <= c <= "\u04ff" for c in seen):
+        return cyrillic_to_latin(seen), latin_to_cyrillic(write)
+    return (new_to_old(seen), old_to_new(write)) if alphabet == "new" else (seen, write)
 
 
 def uzbek(text: str, alphabet: str) -> str:

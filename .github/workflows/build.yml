@@ -59,26 +59,54 @@ jobs:
           name: SpeechPad-setup
           path: out/SpeechPad-*-setup.exe
           retention-days: 30
+      - name: Test the update from the last release
+        run: |
+          $old = (Get-Content previous.json -Raw | ConvertFrom-Json).version
+          if ($old -eq $env:VERSION) { "The last release is this version"; exit 0 }
+          gh release download --pattern "*-setup.exe" --dir old
+          Start-Process (Get-Item old/*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          "Installed version $old, updating to $env:VERSION"
+          python scripts/make_manifest.py dist/SpeechPad web-old http://127.0.0.1:8766 previous.json
+          $server = Start-Process python "-m http.server 8766 --bind 127.0.0.1 --directory web-old" -PassThru -WindowStyle Hidden
+          $env:TEST_MANIFEST = "http://127.0.0.1:8766/manifest.json"; $env:TEST_VERSION = $env:VERSION
+          python scripts/windows_test.py "$env:LOCALAPPDATA\Programs\SpeechPad\SpeechPad.exe" update
+          $code = $LASTEXITCODE
+          Stop-Process $server
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SpeechPad"
+          exit $code
       - name: Install
+        if: ${{ !cancelled() }}
         run: |
           $p = Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /LOG=$env:TEMP\setup.log" -Wait -PassThru
           if ($p.ExitCode) { Get-Content "$env:TEMP\setup.log" -Tail 40; exit 1 }
           $exe = "$env:LOCALAPPDATA\Programs\SpeechPad\SpeechPad.exe"
           "EXE=$exe" >> $env:GITHUB_ENV
           Test-Path $exe
+          python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
+          "TEST_WAV=$PWD\mic.wav" >> $env:GITHUB_ENV
       - name: Test the first start and the download of the model
         run: python scripts/windows_test.py $env:EXE first-start
       - name: Test dictation without internet
         if: ${{ !cancelled() && env.EXE }}
         run: |
           New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
-          python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
-          $env:TEST_WAV = "$PWD\mic.wav"
           python scripts/windows_test.py $env:EXE dictation
           $code = $LASTEXITCODE
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test the window and its title bar
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE window
+      - name: Test Esc and the held key
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE modes
+      - name: Test the start with Windows
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE autostart
       - name: Test the repair after a power failure
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE power-failure
@@ -105,6 +133,8 @@ jobs:
           if (Test-Path "$env:LOCALAPPDATA\Programs\SpeechPad") { Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\SpeechPad"; throw "The program was not removed completely" }
           if (-not (Test-Path "$env:LOCALAPPDATA\SpeechPad\models\base.ok")) { throw "The silent uninstall deleted the model" }
           "PASS  the program is removed, the model is kept"
+          if ((Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").GetValue("SpeechPad")) { throw "Autostart is still registered" }
+          "PASS  autostart is removed"
           # A folder that also holds files of the user must keep them.
           $shared = "$env:TEMP\shared folder"; New-Item -ItemType Directory $shared | Out-Null; "mine" > "$shared\my document.txt"
           Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /DIR=`"$shared`"" -Wait

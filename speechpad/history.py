@@ -78,6 +78,34 @@ class History:
                 path.unlink(missing_ok=True)
             self._db.execute("DELETE FROM history WHERE id = ?", (row_id,))
 
+    def change(self, row_id: int, text: str, lang: str | None = None) -> None:
+        """Replace the text of a row, for example after it was recognised again."""
+        self._db.execute(
+            "UPDATE history SET text = ?, low = ?, lang = COALESCE(?, lang) WHERE id = ?",
+            (text, text.lower(), lang, row_id),
+        )
+
+    def get(self, row_id: int) -> sqlite3.Row | None:
+        """Return one row."""
+        return self._db.execute("SELECT * FROM history WHERE id = ?", (row_id,)).fetchone()
+
+    def size(self) -> tuple[int, int, int]:
+        """Return the number of texts, the number of recordings and the bytes of the recordings."""
+        files = [p.stat().st_size for p in self.audio_dir.glob("*.ogg")]
+        return self._db.execute("SELECT COUNT(*) FROM history").fetchone()[0], len(files), sum(files)
+
+    def clear(self) -> int:
+        """Delete all texts and recordings; the word statistics stay. Returns how many files could not be deleted."""
+        self._db.execute("DELETE FROM history")
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # The journal must not keep the deleted texts.
+        left = 0
+        for path in self.audio_dir.glob("*.ogg"):
+            try:
+                path.unlink()
+            except OSError:
+                left += 1
+        return left
+
     def clean_up(self, audio_days: int, text_days: int) -> None:
         """Delete what is older than the chosen number of days; 0 keeps everything."""
         now = datetime.now()

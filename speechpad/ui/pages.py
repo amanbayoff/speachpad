@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
-    QMessageBox,
+    QMenu,
     QProgressBar,
     QPushButton,
     QTextEdit,
@@ -28,6 +28,8 @@ from speechpad.text import translit
 from speechpad.text.commands import apply_dictionary
 from speechpad.text.pipeline import uzbek
 from speechpad.ui import theme
+from speechpad.ui.dialogs import confirm, teach
+from speechpad.ui.settings_pages import clear_button
 from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, restyle, row
 
 log = logging.getLogger(__name__)
@@ -63,12 +65,8 @@ class HomePage(Page):
         self.status = label("", "muted")
         self.language = Choice([], None, self._language, width=170)
         self.language.setAccessibleName("Язык распознавания")
-        head = QVBoxLayout()
-        head.setSpacing(2)
-        self.body.removeWidget(self.title)
-        head.addWidget(self.title)
-        head.addLayout(row(self.dot, self.status, None, spacing=6))
-        self.body.addLayout(row(head, None, self.language))
+        self.head.addWidget(self.language)
+        self.body.addLayout(row(self.dot, self.status, None, spacing=6))
         self.body.addSpacing(8)
         self.mic = MicButton()
         self.mic.clicked.connect(app.toggle)
@@ -84,17 +82,21 @@ class HomePage(Page):
         self.time = label("", "muted")
         self.text = QTextEdit(readOnly=True)
         self.text.setObjectName("plain")
+        self.text.document().setDocumentMargin(0)
         self.text.setPlaceholderText("Здесь появится распознанный текст")
         self.text.setMinimumHeight(90)
         self.undo = button("Отменить последнее", app.undo)
         self.copy = button("Копировать", app.copy_last, primary=True)
+        self.teach = button("В словарь…", self._teach)
+        self.teach.setToolTip("Выделите неправильно распознанное слово и нажмите сюда")
         card.add(row(label("Последний результат", "cardTitle"), None, self.time), self.text)
-        card.add(row(self.undo, self.copy, None))
+        card.add(row(self.copy, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
         self.model = label("", "ok")
         self.body.addLayout(row(label("Состояние модели", "muted"), None, self.model))
         app.status_changed.connect(self._status)
         app.result_ready.connect(self._result)
+        app.history_changed.connect(self._result)
         app.settings_changed.connect(self.refresh)
         self.refresh()
 
@@ -121,10 +123,13 @@ class HomePage(Page):
         self.dot.setStyleSheet(f"color: {theme.colors[color]}; font-size: 11px;")
         self.status.setText(text)
         self.mic.show_state(app.recording, app.recorder.level)
-        key = app.settings["hotkey"]
-        self.hint.setText(
-            "Говорите. Нажмите ещё раз, чтобы остановить" if app.recording else f"Нажмите, чтобы начать запись ({key})"
-        )
+        key, hold = app.settings["hotkey"], app.settings["hotkey_mode"] == "hold"
+        if app.recording:
+            escape = ". Esc — отменить" if app.settings["escape_cancels"] else ""
+            self.hint.setText("Говорите. Нажмите ещё раз, чтобы остановить" + escape)
+        else:
+            self.hint.setText(f"Нажмите, чтобы начать запись, или удерживайте {key}" if hold else
+                              f"Нажмите, чтобы начать запись ({key})")  # fmt: skip
         if state == "missing":
             self.hint.setText("Сначала загрузите модель распознавания")
         device = {"gpu": "видеокарта", "cpu": "процессор"}.get(app.engine.device, "")
@@ -136,10 +141,16 @@ class HomePage(Page):
         self.model.setText(texts[app.engine.state] if state != "missing" else "Не загружена на компьютер")
         self.undo.setEnabled(app.can_undo)
         self.copy.setEnabled(bool(app.last.text))
+        self.teach.setEnabled(bool(app.last.text))
 
-    def _result(self, text: str) -> None:
-        self.text.setPlainText(text)
-        self.time.setText(when(self.app.last.at))
+    def _result(self, *_) -> None:
+        last = self.app.last
+        if self.text.toPlainText() != last.text:
+            self.text.setPlainText(last.text)
+        self.time.setText(when(last.at) if last.at else "")
+
+    def _teach(self) -> None:
+        teach(self.app, self, self.app.last.row, self.text.textCursor().selectedText())
 
 
 class HistoryPage(Page):
@@ -155,7 +166,8 @@ class HistoryPage(Page):
         self.query.textChanged.connect(lambda _: self._delay.start())
         periods = [(None, "Все даты"), (0, "Сегодня"), (6, "За 7 дней"), (29, "За 30 дней")]
         self.period = Choice(periods, None, lambda _: self.reload(), width=150)
-        self.body.addLayout(row(self.query, self.period))
+        self.clear = clear_button(app, self)
+        self.body.addLayout(row(self.query, self.period, self.clear))
         self.list = QVBoxLayout()
         self.list.setSpacing(10)
         self.body.addLayout(self.list)
@@ -177,7 +189,9 @@ class HistoryPage(Page):
 
     def _clear(self) -> None:
         while self.list.count():
-            self.list.takeAt(0).widget().deleteLater()
+            old = self.list.takeAt(0).widget()
+            old.hide()  # It is deleted a moment later and must not be seen without its layout.
+            old.deleteLater()
 
     def _more(self) -> None:
         self.limit += self.PAGE
@@ -194,6 +208,7 @@ class HistoryPage(Page):
         if not rows:
             self.list.addWidget(label("Записей нет", "muted"))
         self.more.setVisible(len(rows) == self.limit)
+        self.clear.setEnabled(bool(rows) or any(self.app.history.size()))
 
     def _card(self, entry) -> Card:
         card = Card()
@@ -208,8 +223,30 @@ class HistoryPage(Page):
         play.setIcon(theme.icon("play", filled=True, size=14))
         play.setEnabled(path is not None)
         copy = button("Копировать", lambda: QGuiApplication.clipboard().setText(entry["text"]))
-        card.add(row(play, copy, button("Удалить", lambda: self._delete(entry["id"])), None))
+        word = button("В словарь…", lambda: teach(self.app, self, entry["id"], text.selectedText()))
+        word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
+        word.setToolTip("Выделите неправильно распознанное слово и нажмите сюда")
+        again = button("Распознать заново  ▾", lambda: self._choose_language(again, entry["id"]))
+        if entry["id"] in self.app.redoing:
+            again.setText("Распознаётся…")
+            again.setEnabled(False)
+        elif path is None:
+            again.setEnabled(False)
+            again.setToolTip("Аудио этой записи не сохранено")
+        delete = button("Удалить", lambda: self._delete(entry["id"]))
+        card.add(row(play, copy, word, again, None, delete))
         return card
+
+    def _choose_language(self, place: QPushButton, row_id: int) -> None:
+        """Recognise a recording again with another language."""
+        enabled = self.app.settings["languages"]
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addAction("Авто (отмеченные языки)", lambda: self.app.recognise_again(row_id, "auto"))
+        menu.addSeparator()
+        for code in sorted(LANGUAGES, key=lambda c: c not in enabled):
+            menu.addAction(LANGUAGES[code], lambda c=code: self.app.recognise_again(row_id, c))
+        menu.popup(place.mapToGlobal(place.rect().bottomLeft()))
 
     def _play(self, path: Path) -> None:
         try:
@@ -219,11 +256,7 @@ class HistoryPage(Page):
             self.app.notice.emit("Не удалось воспроизвести запись", "error")
 
     def _delete(self, row_id: int) -> None:
-        question = QMessageBox(QMessageBox.Icon.Question, "Удаление", "Удалить запись вместе с аудио?", parent=self)
-        yes = question.addButton("Удалить", QMessageBox.ButtonRole.DestructiveRole)
-        question.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
-        question.exec()
-        if question.clickedButton() is yes:
+        if confirm(self, "Удалить запись?", "Текст и аудио будут удалены без возможности вернуть их.", "Удалить"):
             audio.stop_playing()
             self.app.history.delete(row_id)
             self.reload()
@@ -309,12 +342,10 @@ class FilesPage(Page):
 
     def open(self, path: str) -> None:
         """Start with a file."""
-        from speechpad import packs
-
         if self.job:
             self.app.notice.emit("Дождитесь окончания или остановите текущий файл", "info")
             return
-        if not packs.installed(packs.BASE):
+        if not self.app.engine.model_ready:
             self.app.model_needed.emit()
             return
         self.path, self.words, self._position = Path(path), [], 0.0

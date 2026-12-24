@@ -28,6 +28,7 @@ class Engine(QObject):
     failed = Signal(int, str)
     bench = Signal(float, float, str, float)
     fallback = Signal(str)
+    broken = Signal(str)  # The only installed model does not start.
     _message = Signal(int, object)
 
     def __init__(self, models: str, log_path: str | None = None):
@@ -59,6 +60,16 @@ class Engine(QObject):
         """Process id of the engine, if it runs."""
         return self._process.pid if self._process else None
 
+    @property
+    def gpu_only(self) -> bool:
+        """Whether the video card must do the work because the model for the processor was never downloaded."""
+        return self.wanted_device != "cpu" and packs.installed(packs.GPU) and not packs.installed(packs.BASE)
+
+    @property
+    def model_ready(self) -> bool:
+        """Whether a model that fits the chosen device is downloaded."""
+        return packs.installed(packs.BASE) or self.gpu_only
+
     def set_device(self, wanted: str) -> None:
         """Choose `auto`, `cpu` or `gpu`; the model moves with the next request."""
         self.wanted_device, self._gpu_error = wanted, None
@@ -66,6 +77,8 @@ class Engine(QObject):
             self.unload()
 
     def _choose(self, quiet: bool = False) -> str:
+        if self.gpu_only:  # Nothing to fall back to, so try the card even in a game or with little free memory.
+            return "gpu"
         if self.wanted_device == "cpu" or self.avoid_gpu:
             return "cpu"
         if not packs.installed(packs.GPU):
@@ -179,16 +192,21 @@ class Engine(QObject):
             signal.emit(*(data[1:] if kind == "bench" else data))
 
     def _restart(self, kind: str, reason: str) -> None:
-        """The engine died. On the GPU move to the CPU, on the CPU try each request once more."""
-        was_gpu = self.device == "gpu"
+        """The engine died. On the GPU move to the CPU when its model is there, else try each request once more."""
+        can_move = self.device == "gpu" and not self.gpu_only
         log.error("Engine stopped (%s) on %s: %s", kind, self.device, reason)
+        if not can_move and kind == "gpu_failed":
+            problem = gpu_problem(gpu_info())
+            reason = problem or "Ошибка видеокарты"
         self.unload()
-        if was_gpu:
+        if can_move:
             self._gpu_error = reason or "crash"
             self.fallback.emit("Ошибка видеокарты")
         else:
+            if not self._jobs and kind != "gone":
+                self.broken.emit(reason)
             for job in list(self._jobs):
-                if job in self._retried or kind == "fatal":
+                if job in self._retried or kind in ("fatal", "gpu_failed"):
                     self._retried.discard(job)
                     del self._jobs[job]
                     self.failed.emit(job, reason or "Модуль распознавания остановился")

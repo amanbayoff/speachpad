@@ -36,8 +36,8 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 - `speechpad/app.py`: boshqaruvchi (yozish, natija, xotira, sozlamalar). `speechpad/__main__.py`: ishga tushish, bitta nusxa.
 - `speechpad/engine/`: model alohida jarayonda (`client.py` dastur tomoni, `worker.py` jarayon ichi, `asr.py`, `vad.py`, `gpu.py`, `media.py`). Bu jarayonga Qt oynalari kirmaydi.
-- `speechpad/text/`: ovozli buyruqlar, lotin/kirill. `speechpad/win/`: global tugma, matn qo'yish.
-- `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `settings_pages.py`, `widgets.py`, `theme.py`).
+- `speechpad/text/`: ovozli buyruqlar, lotin/kirill. `speechpad/win/`: global tugma, matn qo'yish, Windows bilan birga ishga tushish.
+- `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `settings_pages.py`, `dialogs.py`, `widgets.py`, `theme.py`). `frame.py`: o'z title bar'imiz (Windows ramkasi ostida qoladi).
 - `packs.py` (model va GPU paketlari, sha256), `net.py` (yuklash), `updater.py` (delta), `recovery.py` (uzilgan yangilanishni qaytarish), `history.py`, `config.py`.
 - `packaging/`: PyInstaller, Inno Setup. `scripts/windows_test.py`: o'rnatilgan dasturni Windows'da sinaydi.
 - Foydalanuvchi ma'lumoti: `%LOCALAPPDATA%\SpeechPad`. Dastur: `%LOCALAPPDATA%\Programs\SpeechPad`.
@@ -64,6 +64,8 @@ Windows natijasi: `gh api repos/amanbayoff/speachpad/actions/jobs/<id>/logs`. `P
 - PySide6 `nativeEventFilter` dagi `message` doim `False`: `if message` yozma, `int(message)` ishlat.
 - `onnxruntime-gpu` 1.26.0 va CUDA 12 ataylab tanlangan: eski videokartalar uchun. Yangilasang, `packs.py` dagi GPU paketi ham mos bo'lsin.
 - Model uchun til tanlovi faqat maslahat, qat'iy filtr emas.
+- Modellar mustaqil: faqat GPU paketi bo'lsa ham dastur ishlashi kerak (`engine.model_ready`, `gpu_only`). Kichik fayllar ikkala paketda umumiy, `packs.remove` ularni saqlaydi.
+- Dialog (modal) ochiq paytda xabarni asosiy oynada ko'rsatma, orqada qoladi: `app.notice` alohida oynada, ekran pastida chiqadi.
 - Ovoz fayli matndan ≈0,2 s keyin saqlanadi.
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.

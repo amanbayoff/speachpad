@@ -1,18 +1,17 @@
-"""The main window, the first-start wizard, the floating indicator, the tray and dialogs."""
+"""The main window, the first-start wizard, the messages above all windows and the tray."""
 
 import logging
+import sys
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtGui import QAction, QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QMainWindow,
     QMenu,
     QPushButton,
-    QScrollArea,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -20,109 +19,153 @@ from PySide6.QtWidgets import (
 )
 
 from speechpad import APP_NAME, packs
-from speechpad.app import megabytes
 from speechpad.ui import theme
+from speechpad.ui.dialogs import NewsDialog, UpdateDialog
+from speechpad.ui.frame import Dialog, Framed
 from speechpad.ui.pages import ConverterPage, FilesPage, HistoryPage, HomePage, StatsPage
 from speechpad.ui.settings_pages import (
+    HOTKEY_MODES,
     AboutPage,
     CommandsPage,
-    GeneralPage,
+    DictationPage,
+    LanguagesPage,
+    LookPage,
     MicrophonePage,
     MicrophoneTest,
-    PackRow,
-    SystemPage,
+    ModelsPage,
+    StoragePage,
     hotkey_field,
+    model_rows,
 )
-from speechpad.ui.widgets import button, label, restyle, row
+from speechpad.ui.widgets import Button, Card, Choice, NavButton, button, label, restyle, row
+from speechpad.win.autostart import IN_TRAY
 
 log = logging.getLogger(__name__)
 
-PAGES = [
-    ("Главная", "home", HomePage),
-    ("Основные", "tune", GeneralPage),
-    ("Система", "chip", SystemPage),
-    ("Команды", "command", CommandsPage),
-    ("История", "clock", HistoryPage),
-    ("Файлы", "file", FilesPage),
-    ("Конвертер", "swap", ConverterPage),
-    ("Микрофон", "mic", MicrophonePage),
-    ("Статистика", "chart", StatsPage),
-    ("О программе", "info", AboutPage),
+MAIN = [
+    ("home", "Главная", "home", HomePage),
+    ("history", "История", "clock", HistoryPage),
+    ("files", "Файлы", "file", FilesPage),
+    ("converter", "Конвертер", "swap", ConverterPage),
+    ("stats", "Статистика", "chart", StatsPage),
 ]
+SETTINGS = [
+    ("dictation", "Диктовка", "keyboard", DictationPage),
+    ("languages", "Языки и текст", "globe", LanguagesPage),
+    ("microphone", "Микрофон", "mic", MicrophonePage),
+    ("models", "Модели и память", "chip", ModelsPage),
+    ("commands", "Команды и словарь", "command", CommandsPage),
+    ("storage", "Хранение данных", "storage", StoragePage),
+    ("look", "Вид и запуск", "look", LookPage),
+    ("about", "О программе", "info", AboutPage),
+]
+PAGES = MAIN + SETTINGS
+KEYS = [key for key, *_ in PAGES]
 
 
-class MainWindow(QMainWindow):
+class MainWindow(Framed, QMainWindow):
     """Side bar and pages. A page is created when it is opened for the first time."""
 
     def __init__(self, app, tray):
         super().__init__()
         self.app, self.tray = app, tray
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(980, 640)
-        self.resize(1180, 760)
-        body = QWidget()
-        layout = QHBoxLayout(body)
-        layout.setContentsMargins(0, 0, 0, 0)
+        self.setMinimumSize(940, 570)
+        area = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(1180, area.width() - 40), min(780, area.height() - 40))
+        whole = QWidget()
+        rows = QVBoxLayout(whole)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        rows.addWidget(self.make_frame(resizable=True))
+        layout = QHBoxLayout()
         layout.setSpacing(0)
+        rows.addLayout(layout, 1)
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(220)
+        side.setFixedWidth(240)
         menu = QVBoxLayout(side)
-        menu.setContentsMargins(12, 18, 12, 14)
-        menu.setSpacing(3)
-        brand = label("", "brand")
-        brand.setTextFormat(Qt.TextFormat.RichText)
-        brand.setText(f"Speech<span style='color:{theme.LIGHT['accent']}'>Pad</span>")
-        brand.setContentsMargins(10, 0, 0, 12)
-        menu.addWidget(brand)
+        menu.setContentsMargins(8, 4, 8, 10)
+        menu.setSpacing(2)
         self.stack = QStackedWidget()
         self.stack.setObjectName("pages")
         self.group = QButtonGroup(self)
         self.pages: list = [None] * len(PAGES)
-        for index, (title, _, _) in enumerate(PAGES):
-            item = QPushButton("  " + title, checkable=True)
-            item.setObjectName("nav")
-            item.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.children_box = QWidget()
+        children = QVBoxLayout(self.children_box)
+        children.setContentsMargins(0, 0, 0, 0)
+        children.setSpacing(2)
+        self.settings_button = Button("  Настройки")
+        self.settings_button.setObjectName("nav")
+        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_button.clicked.connect(self._open_settings)
+        for index, (_, title, picture, _) in enumerate(PAGES):
+            child = index >= len(MAIN)
+            item = NavButton(title, picture, child)
             self.group.addButton(item, index)
-            menu.addWidget(item)
+            (children if child else menu).addWidget(item)
             self.stack.addWidget(QWidget())
+        line = QFrame()
+        line.setObjectName("line")
+        menu.addSpacing(4)
+        menu.addWidget(line)
+        menu.addSpacing(4)
+        menu.addWidget(self.settings_button)
+        menu.addWidget(self.children_box)
         menu.addStretch(1)
         # `toggled`, not `clicked`: screen readers only toggle the button.
-        self.group.idToggled.connect(lambda index, on: on and self.open(index))
+        self.group.idToggled.connect(lambda index, on: on and self._show_page(index))
         layout.addWidget(side)
         layout.addWidget(self.stack, 1)
-        self.setCentralWidget(body)
+        self.setCentralWidget(whole)
         self.current = -1
-        self.toast = Toast(self)
-        self.paint_icons()
-        self.open(0)
+        self._last_settings = len(MAIN)
+        self.open("home")
 
     def paint_icons(self) -> None:
         """Draw the menu icons in the colours of the theme."""
-        for index, (_, picture, _) in enumerate(PAGES):
-            chosen = index == self.current
-            self.group.button(index).setIcon(theme.icon(picture, theme.colors["accent" if chosen else "muted"]))
+        for item in self.group.buttons():
+            item.paint_icon()
+        self.settings_button.setIcon(theme.icon("settings", theme.colors["text"]))
+        self.settings_button.setIconSize(self.group.button(0).iconSize())
 
-    def open(self, index: int) -> None:
-        """Show a page."""
-        if index == self.current:
-            return
+    def page(self, key: str):
+        """Return a page, creating it when needed."""
+        index = KEYS.index(key)
         if self.pages[index] is None:
-            kind = PAGES[index][2]
+            kind = PAGES[index][3]
             page = kind(self.app, self.show_news) if kind is AboutPage else kind(self.app)
             self.pages[index] = page
             placeholder = self.stack.widget(index)
             self.stack.removeWidget(placeholder)
             placeholder.deleteLater()
             self.stack.insertWidget(index, page)
+        return self.pages[index]
+
+    def open(self, key: str) -> None:
+        """Show a page by its key."""
+        self._show_page(KEYS.index(key))
+
+    def _open_settings(self) -> None:
+        if self.current < len(MAIN):
+            self._show_page(self._last_settings)
+
+    def _show_page(self, index: int) -> None:
+        if index == self.current:
+            return
+        page = self.page(KEYS[index])
         previous, self.current = self.current, index
+        inside = index >= len(MAIN)
+        if inside:
+            self._last_settings = index
+        self.children_box.setVisible(inside)
         self.stack.setCurrentIndex(index)
         self.group.button(index).setChecked(True)
         self.paint_icons()
         if previous >= 0:
             self.pages[previous].hidden()
         if self.isVisible():
-            self.pages[index].shown()
+            page.shown()
 
     def show_front(self) -> None:
         """Show the window above the others."""
@@ -163,107 +206,17 @@ class MainWindow(QMainWindow):
             event.accept()
             QGuiApplication.instance().quit()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        """Keep the message in its corner."""
-        super().resizeEvent(event)
-        self.toast.place()
 
-
-class Toast(QFrame):
-    """A short message in the corner of the window."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setObjectName("floating")
-        self.text = label("", wrap=True)
-        self.text.setMinimumWidth(300)
-        self.text.setMaximumWidth(360)
-        self.mark = label("●")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 11, 16, 11)
-        layout.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(self.text)
-        self.timer = QTimer(self, singleShot=True, interval=6000, timeout=self.hide)
-        self.hide()
-
-    def show_text(self, text: str, kind: str) -> None:
-        """Show a message for some seconds."""
-        color = {"error": "red", "warning": "amber"}.get(kind, "accent")
-        self.mark.setStyleSheet(f"color: {theme.colors[color]};")
-        self.text.setText(text)
-        self.adjustSize()
-        self.place()
-        self.show()
-        self.raise_()
-        self.timer.start()
-
-    def place(self) -> None:
-        """Move to the lower right corner."""
-        self.adjustSize()
-        self.move(self.parent().width() - self.width() - 22, self.parent().height() - self.height() - 22)
-
-
-class NewsDialog(QDialog):
-    """The changelog."""
-
-    def __init__(self, parent, notes: dict[str, list[str]]):
-        super().__init__(parent, windowTitle="Что нового")
-        self.resize(560, 420)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 18)
-        layout.setSpacing(12)
-        layout.addWidget(label("Что нового", "title"))
-        body = QWidget()
-        body.setObjectName("scrollBody")
-        texts = QVBoxLayout(body)
-        texts.setContentsMargins(0, 0, 8, 0)
-        for version, items in notes.items():
-            texts.addWidget(label(f"Версия {version}", "cardTitle"))
-            for item in items:
-                texts.addWidget(label(f"•  {item}", wrap=True))
-            texts.addSpacing(10)
-        texts.addStretch(1)
-        scroll = QScrollArea(widgetResizable=True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(body)
-        layout.addWidget(scroll, 1)
-        close = button("Понятно", self.accept, primary=True)
-        close.setDefault(True)
-        layout.addLayout(row(None, close))
-
-
-class UpdateDialog(QDialog):
-    """Offers a new version and shows what it changes."""
-
-    def __init__(self, parent, update):
-        super().__init__(parent, windowTitle="Доступно обновление")
-        self.setFixedWidth(520)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 18)
-        layout.setSpacing(10)
-        layout.addWidget(label(f"Доступна версия {update.version}", "title"))
-        layout.addWidget(
-            label(f"Нужно загрузить {megabytes(update.size)}: только изменённые файлы.", "muted", wrap=True)
-        )
-        for item in [i for items in update.notes.values() for i in items][:8]:
-            layout.addWidget(label(f"•  {item}", wrap=True))
-        accept = button("Обновить", self.accept, primary=True)
-        accept.setDefault(True)
-        layout.addSpacing(6)
-        layout.addLayout(row(None, button("Позже", self.reject), accept))
-
-
-class Wizard(QDialog):
+class Wizard(Dialog):
     """First start: the model, the microphone, the hotkey, a test."""
 
     STEPS = ("Модель", "Микрофон", "Клавиша", "Пробная запись")
 
     def __init__(self, app, parent=None):
-        super().__init__(parent, windowTitle=f"{APP_NAME} — первый запуск")
+        super().__init__(parent, f"{APP_NAME} — первый запуск")
         self.app = app
-        self.setFixedSize(660, 520)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        self.setFixedSize(700, 580)
+        layout = self.body
         layout.setSpacing(14)
         self.pills = [label(f"{i}  {name}", "pill") for i, name in enumerate(self.STEPS, 1)]
         layout.addLayout(row(None, *self.pills, None))
@@ -278,31 +231,40 @@ class Wizard(QDialog):
         model = self._step(
             "Загрузите модель", "Она распознаёт речь прямо на этом компьютере. Интернет нужен только сейчас."
         )
-        self.base = PackRow(app, packs.BASE, "Обязательно. Работает на любом компьютере.")
-        model.addWidget(self.base)
-        if packs.supported_gpu():
-            model.addSpacing(10)
-            model.addWidget(PackRow(app, packs.GPU, "Необязательно. Можно загрузить позже в разделе «Система»."))
+        self.models = model_rows(app)
+        for item in self.models:
+            card = Card()
+            card.add(item)
+            model.addWidget(card)
+        if len(self.models) > 1:
+            choice = "Достаточно одной модели, любой из двух. Вторую можно загрузить позже в настройках."
+            model.addWidget(label(choice, "muted", wrap=True))
         model.addStretch(1)
         microphone = self._step("Выберите микрофон", "Это устройство будет использоваться для распознавания речи.")
         self.microphone = MicrophoneTest(app, record=False)
         microphone.addWidget(self.microphone)
         microphone.addStretch(1)
-        key = self._step("Назначьте клавишу", "Одно нажатие включает запись в любой программе, второе останавливает.")
+        key = self._step("Назначьте клавишу", "Она включает запись в любой программе.")
         self.key_error = label("", "error", wrap=True)
         self.key_error.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.key = hotkey_field(app, self.key_error)
         key.addWidget(self.key, 0, Qt.AlignmentFlag.AlignHCenter)
         key.addWidget(label("Щёлкните по полю и нажмите нужные клавиши", "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
         key.addWidget(self.key_error)
+        self.mode = Choice(
+            HOTKEY_MODES, app.settings["hotkey_mode"], lambda value: app.change(hotkey_mode=value), width=280
+        )
+        self.mode.setAccessibleName("Способ записи")
+        key.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignHCenter)
+        key.addWidget(label("Во время записи Esc отменяет её", "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
         key.addStretch(1)
         test = self._step("Попробуйте", "Скажите что-нибудь на узбекском, казахском или русском.")
         self.test = MicrophoneTest(app, choose=False)
         test.addWidget(self.test)
         test.addStretch(1)
-        app.installer.finished.connect(lambda _: self._buttons())
+        app.installer.finished.connect(self._model_arrived)
         self._go(0)
-        self.base.load.setFocus()
+        self.models[0].load.setFocus()
 
     def _step(self, title: str, text: str) -> QVBoxLayout:
         page = QWidget()
@@ -323,13 +285,19 @@ class Wizard(QDialog):
         self.count.setText(f"Шаг {index + 1} из {len(self.STEPS)}")
         if index in (1, 3):
             (self.microphone if index == 1 else self.test).fill()
-        if index == 3 and packs.installed(packs.BASE):
+        if index == 3:
             self.app.load_model()
+        self._buttons()
+
+    def _model_arrived(self, _key: str) -> None:
+        if self.isVisible() and self.stack.currentIndex() == 3:
+            self.app.load_model()
+            self.test.fill()
         self._buttons()
 
     def _buttons(self) -> None:
         index = self.stack.currentIndex()
-        ready = packs.installed(packs.BASE)
+        ready = self.app.engine.model_ready
         self.back.setVisible(index > 0)
         self.skip.setVisible(index == 0 and not ready)
         self.next.setEnabled(index > 0 or ready)
@@ -349,10 +317,12 @@ class Wizard(QDialog):
         super().done(result)
 
 
-class Floating(QWidget):
-    """The small indicator above all windows. It never takes the keyboard focus."""
+class Overlay(QWidget):
+    """A small panel above all windows, in the middle of the lower edge. It never takes the keyboard focus."""
 
-    def __init__(self, app):
+    MARGIN = 28
+
+    def __init__(self, title: str):
         flags = (
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -360,30 +330,98 @@ class Floating(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         super().__init__(None, flags)
-        self.app = app
+        self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setFixedSize(236, 56)
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setContentsMargins(0, 0, 0, 0)
         panel = QFrame()
         panel.setObjectName("floating")
         outer.addWidget(panel)
-        layout = QHBoxLayout(panel)
-        layout.setContentsMargins(14, 0, 9, 0)
+        self.line = QHBoxLayout(panel)
+
+    def place(self, above: int = 0) -> None:
+        """Move to the middle of the screen where the person works, `above` pixels higher than usual."""
+        area = (QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()).availableGeometry()
+        left = area.left() + (area.width() - self.width()) // 2
+        self.move(left, area.bottom() + 1 - self.height() - self.MARGIN - above)
+
+
+class Toast(Overlay):
+    """A short message for some seconds. A click closes it."""
+
+    def __init__(self, floating: QWidget):
+        super().__init__("SpeechPad: сообщение")
+        self._floating = floating
+        self._action = None
+        self.mark = label("●")
+        self.text = label("", wrap=True)
+        self.line.setContentsMargins(16, 12, 18, 12)
+        self.line.setSpacing(10)
+        self.line.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
+        self.line.addWidget(self.text, 1)
+        self.timer = QTimer(self, singleShot=True, timeout=self.hide)
+
+    def show_text(self, text: str, kind: str = "info", action=None) -> None:
+        """Show a message; `action` runs when it is clicked."""
+        self._action = action
+        color = {"error": "red", "warning": "amber"}.get(kind, "accent")
+        self.mark.setStyleSheet(f"color: {theme.colors[color]};")
+        self.text.setText(text)
+        self.text.ensurePolished()
+        width = min(420, max(self.text.fontMetrics().horizontalAdvance(part) for part in text.split("\n")) + 4)
+        self.text.setFixedSize(width, self.text.heightForWidth(width))
+        self.adjustSize()
+        # The indicator may be there already, unless the person moved it away.
+        busy = self._floating.isVisible() and not self._floating.moved
+        self.place(self._floating.height() + 10 if busy else 0)
+        self.show()
+        self.raise_()
+        self.timer.start(4000 if kind == "info" and not action else 8000)
+
+    def mousePressEvent(self, _event) -> None:  # noqa: N802
+        """Close, and do what the message offers."""
+        self.hide()
+        if self._action:
+            self._action()
+
+
+class Floating(Overlay):
+    """The indicator of a recording."""
+
+    def __init__(self, app):
+        super().__init__("SpeechPad: запись")
+        self.app = app
+        self.setFixedSize(290, 52)
+        self.line.setContentsMargins(16, 0, 10, 0)
+        self.line.setSpacing(8)
         self.dot, self.text, self.time = label("●"), label("", "cardTitle"), label("", "muted")
-        self.stop = button("", app.stop_recording)
-        self.stop.setObjectName("floatStop")
-        self.stop.setIcon(theme.icon("stop", "#FFFFFF", 16, filled=True))
-        self.stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.stop.setAccessibleName("Остановить запись")
+        self.stop = self._tool("floatStop", "stop", "Остановить запись", app.stop_recording)
+        self.cancel = self._tool("floatCancel", "cancel", "Отменить запись", app.cancel_recording)
         for widget in (self.dot, self.text, self.time):
-            layout.addWidget(widget)
-        layout.addStretch(1)
-        layout.addWidget(self.stop)
+            self.line.addWidget(widget)
+        self.line.addStretch(1)
+        self.line.addWidget(self.stop)
+        self.line.addWidget(self.cancel)
         self._drag: QPoint | None = None
-        self._moved = False
+        self.moved = False
+        self.paint_icons()
         app.status_changed.connect(self.refresh)
+
+    @staticmethod
+    def _tool(name: str, picture: str, title: str, action) -> QPushButton:
+        result = button("", action)
+        result.setObjectName(name)
+        result.setProperty("picture", picture)
+        result.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        result.setAccessibleName(title)
+        result.setToolTip(title)
+        return result
+
+    def paint_icons(self) -> None:
+        """Draw the icons in the colours of the theme."""
+        self.stop.setIcon(theme.icon("stop", theme.colors["on"], 16, filled=True))
+        self.cancel.setIcon(theme.icon("cancel", theme.colors["text"], 16))
 
     def refresh(self) -> None:
         """Show, update or hide."""
@@ -402,10 +440,10 @@ class Floating(QWidget):
         self.text.setText(text)
         self.time.setText(f"{seconds // 60:02}:{seconds % 60:02}" if state == "recording" else "")
         self.stop.setVisible(state == "recording")
+        self.cancel.setVisible(state == "recording")
         if not self.isVisible():
-            if not self._moved:
-                area = QGuiApplication.primaryScreen().availableGeometry()
-                self.move(area.right() - self.width() - 18, area.bottom() - self.height() - 18)
+            if not self.moved:
+                self.place()
             self.show()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -416,7 +454,7 @@ class Floating(QWidget):
         """Move with the mouse."""
         if self._drag is not None:
             self.move(event.globalPosition().toPoint() - self._drag)
-            self._moved = True
+            self.moved = True
 
     def mouseReleaseEvent(self, _event) -> None:  # noqa: N802
         """Stop dragging."""
@@ -458,7 +496,7 @@ class Tray(QSystemTrayIcon):
         if not self._explained:
             self._explained = True
             key = self.app.settings["hotkey"]
-            self.showMessage(APP_NAME, f"Программа работает в трее. Запись: {key}", self.normal, 4000)
+            self.app.notice.emit(f"{APP_NAME} работает в трее возле часов. Запись: {key}", "info")
 
 
 class Interface:
@@ -473,10 +511,11 @@ class Interface:
         self.window.setWindowIcon(self.tray.normal)
         qt.setWindowIcon(self.tray.normal)
         self.floating = Floating(app)
+        self.toast = Toast(self.floating)
         self.tray.opened.triggered.connect(self.window.show_front)
         self.tray.activated.connect(self._tray_click)
         self.tray.show()
-        app.notice.connect(self._notice)
+        app.notice.connect(self.toast.show_text)
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
         app.updater.found.connect(self._update_found)
@@ -486,13 +525,6 @@ class Interface:
     def _tray_click(self, reason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self.window.show_front()
-
-    def _notice(self, text: str, kind: str) -> None:
-        if self.window.isVisible() and not self.window.isMinimized():
-            self.window.toast.show_text(text, kind)
-        else:
-            icon = QSystemTrayIcon.MessageIcon.Warning if kind != "info" else QSystemTrayIcon.MessageIcon.Information
-            self.tray.showMessage(APP_NAME, text, icon, 5000)
 
     def _settings(self) -> None:
         if self.app.settings["theme"] != self._theme:
@@ -506,20 +538,31 @@ class Interface:
     def _repaint(self) -> None:
         theme.apply(self.qt, self._theme)
         self.window.rebuild()
+        self.floating.paint_icons()
 
     def _model_needed(self) -> None:
         self.window.show_front()
-        self.window.open(2)
-        self.window.toast.show_text("Сначала загрузите модель распознавания", "info")
+        self.window.open("models")
+        only_cpu = self.app.settings["device"] == "cpu" and packs.installed(packs.GPU)
+        self.toast.show_text(
+            "В настройках выбран процессор. Загрузите его модель или выберите «Авто»."
+            if only_cpu
+            else "Сначала загрузите модель распознавания",
+            "warning",
+        )
 
     def _update_found(self, update) -> None:
-        dialog = UpdateDialog(self.window, update)
         if self.window.isVisible():
-            if dialog.exec():
-                self.window.open(9)
-                self.app.updater.download()
+            self._offer(update)
         else:
-            self.tray.showMessage(APP_NAME, f"Доступна версия {update.version}. Откройте «О программе».")
+            text = f"Доступна версия {update.version}. Нажмите, чтобы посмотреть."
+            self.toast.show_text(text, "info", lambda: self._offer(update))
+
+    def _offer(self, update) -> None:
+        self.window.show_front()
+        if UpdateDialog(self.window, update).exec():
+            self.window.open("about")
+            self.app.updater.download()
 
     def _update_ready(self, update) -> None:
         if self.app.in_use:  # Never interrupt a dictation or a long file; try again soon.
@@ -528,12 +571,13 @@ class Interface:
             self.qt.quit()
 
     def start(self) -> None:
-        """Show the window and, when needed, the wizard or the changelog."""
-        self.window.show_front()
+        """Show the window and, when needed, the wizard or the changelog. Windows starts us into the tray."""
         news = self.app.news()
+        if IN_TRAY not in sys.argv or news or not self.app.settings["wizard_done"]:
+            self.window.show_front()
         if not self.app.settings["wizard_done"]:
             Wizard(self.app, self.window).exec()
         elif news:
             self.window.show_news(news)
         self.app.started()
-        self.window.pages[0].refresh()
+        self.window.page("home").refresh()

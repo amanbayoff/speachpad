@@ -16,7 +16,8 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     """Run the scenario and print what happened as JSON."""
     from speechpad import updater
     from speechpad.app import App
-    from speechpad.ui.window import Interface, NewsDialog, Wizard
+    from speechpad.ui.dialogs import EntryDialog, NewsDialog
+    from speechpad.ui.window import KEYS, Interface, Wizard
 
     folder.mkdir(parents=True, exist_ok=True)
     qt = QApplication(sys.argv[:1])
@@ -50,6 +51,8 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     shot(ui.window, "home-recording")
     app.toggle()
     shot(ui.floating, "floating-loading")
+    ui.toast.show_text("Микрофон недоступен. Проверьте подключение и доступ в Windows.", "error")
+    shot(ui.toast, "toast")
     wait(lambda: app.last.text)
     report["first_dictation"] = {"text": app.last.text, "seconds": round(time.monotonic() - started, 2)}
     started = time.monotonic()
@@ -58,15 +61,17 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     app.toggle()
     wait(lambda: app.last.text)
     report["second_dictation_seconds"] = round(time.monotonic() - started, 2)
-    names = ["home", "general", "system", "commands", "history", "files", "converter", "microphone", "stats", "about"]
-    for index, name in enumerate(names):
-        ui.window.open(index)
-        page = ui.window.pages[index]
+    app.toggle()
+    app.cancel_recording()
+    report["cancelled"] = not app.engine.busy and app.status == "ready"
+    for name in KEYS:
+        ui.window.open(name)
+        page = ui.window.page(name)
         if name == "files":
             page.open(sound)
             wait(lambda page=page: not page.job)
             report["file"] = {"text": page.text.toPlainText(), "words": len(page.words)}
-        elif name == "system":
+        elif name == "models":
             page._bench()
             wait(lambda page=page: page.test.isEnabled())
             report["bench"] = page.bench.text()
@@ -78,8 +83,24 @@ def main(folder: Path, sound: str, dark: bool) -> None:
             settle()
             app.stop_recording()
             wait(lambda page=page: page.test.tested)
+        elif name == "history":
+            row = app.history.search()[0]
+            app.recognise_again(row["id"], "uz")
+            shot(ui.window, "history-again")
+            wait(lambda: not app.redoing)
+            report["again"] = app.history.get(row["id"])["text"]
+            app.teach_word(row["id"], "internet", "Internet tarmog'i")
+            report["taught"] = app.history.get(row["id"])["text"]
         shot(ui.window, name)
     if not dark:
+        fields = [("heard", "Сейчас", "ibrohim", None), ("write", "Правильно", "Ibrohim", None)]
+        word = EntryDialog(ui.window, "Добавить в словарь", fields, "Исправленное слово появится в тексте.")
+        word.show()
+        shot(word, "word")
+        word.close()
+        ui.window.showMaximized()
+        shot(ui.window, "maximized")
+        ui.window.showNormal()
         wizard = Wizard(app, ui.window)
         for index in range(4):
             wizard._go(index)
