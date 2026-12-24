@@ -4,6 +4,8 @@
 #endif
 ; Without `Edition` this is the small setup and the program downloads the model itself. `Edition` (CPU or NVIDIA) and
 ; `Models` (a folder filled by `packs.install`) build a setup for computers without internet.
+; A file of a GitHub release must be smaller than 2 GiB. The NVIDIA edition does not fit even with the strongest
+; compression, so its largest model file (`BinName`, `BinSize`, `BinHash`) lies next to the .exe as a .bin.
 #ifdef Edition
   #define Name "SpeechPad-" + Version + "-offline-" + Edition
 #else
@@ -33,9 +35,6 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 #if Edition == "NVIDIA"
-; A file of a GitHub release must be smaller than 2 GiB, so this setup is an .exe with .bin files next to it.
-DiskSpanning=yes
-DiskSliceSize=2100000000
 LZMANumBlockThreads=4
 #endif
 WizardStyle=modern
@@ -60,8 +59,9 @@ Type: files; Name: "{localappdata}\SpeechPad\models\*.part"
 Source: "..\dist\SpeechPad\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 #if Edition != ""
 ; The same files in the same place as after a download. The uninstaller asks about them, see [Code].
-Source: "{#Models}\*"; Excludes: "*.ok"; DestDir: "{localappdata}\SpeechPad\models"; Flags: ignoreversion nocompression uninsneveruninstall
+Source: "{#Models}\*"; Excludes: "*.ok,*.fp16.onnx"; DestDir: "{localappdata}\SpeechPad\models"; Flags: ignoreversion nocompression uninsneveruninstall
   #if Edition == "NVIDIA"
+Source: "{src}\{#Name}.bin"; DestName: "{#BinName}"; ExternalSize: {#BinSize}; DestDir: "{localappdata}\SpeechPad\models"; Flags: external ignoreversion uninsneveruninstall
 Source: "{#Models}\cuda\*"; DestDir: "{localappdata}\SpeechPad\models\cuda"; Flags: ignoreversion uninsneveruninstall
   #endif
 ; Last: this file says that the model is complete.
@@ -91,11 +91,40 @@ Type: dirifempty; Name: "{app}"
 #if Edition == "NVIDIA"
 function InitializeSetup: Boolean;
 begin
+  if not FileExists(ExpandConstant('{src}\{#Name}.bin')) then begin
+    SuppressibleMsgBox(
+      'Рядом с установщиком нет файла' + #13#10 + '{#Name}.bin' + #13#10#13#10 +
+      'Скачайте оба файла, .exe и .bin, положите их в одну папку, не переименовывайте и запустите .exe ещё раз.',
+      mbCriticalError, MB_OK, IDOK);
+    Result := False;
+    exit;
+  end;
   // The driver of the card brings this file. Without a card the model inside is useless.
   Result := FileExists(ExpandConstant('{sys}\nvml.dll')) or (SuppressibleMsgBox(
     'На этом компьютере не найдена видеокарта NVIDIA или её драйвер. Без них эта версия не распознаёт речь.' + #13#10#13#10 +
     'Для такого компьютера подходит установщик «offline-CPU». Всё равно продолжить?',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Page: TOutputProgressWizardPage;
+  Good: Boolean;
+begin
+  Page := CreateOutputProgressPage('Проверка файлов', 'Это займёт несколько секунд.');
+  Page.SetProgress(1, 2);
+  Page.Show;
+  try
+    try
+      Good := CompareText(GetSHA256OfFile(ExpandConstant('{src}\{#Name}.bin')), '{#BinHash}') = 0;
+    except
+      Good := False;
+    end;
+  finally
+    Page.Hide;
+  end;
+  if not Good then
+    Result := 'Файл {#Name}.bin повреждён или скачан не полностью. Скачайте его ещё раз.';
 end;
 
 #endif

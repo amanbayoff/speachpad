@@ -1,7 +1,8 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, autostart, power-failure, update
+Steps: first-start, offline-start, dictation, window, modes, autostart, power-failure, update,
+setup-says <text> (with a setup as the program)
 """
 
 import base64
@@ -223,6 +224,21 @@ def first_start() -> None:
     time.sleep(1)
     check("closing the window keeps the program in the tray", any(p.name() == EXE.name for p in psutil.process_iter()))
     stop_all()
+
+
+def setup_says() -> None:
+    """The setup shows a message with a text before anything is installed."""
+    setup = subprocess.Popen([str(EXE)])
+
+    def shown() -> bool:
+        ids = {p.pid for p in psutil.Process(setup.pid).children(recursive=True)} | {setup.pid}
+        windows = [w for w in Desktop(backend="uia").windows() if w.process_id() in ids]
+        return any(sys.argv[3] in (t.window_text() or "") for w in windows for t in (w, *w.descendants()))
+
+    check(f"the setup says «{sys.argv[3]}»", wait(shown, 60, 0.5) is not None)
+    picture("setup-message")
+    for process in (*psutil.Process(setup.pid).children(recursive=True), setup):
+        process.kill()
 
 
 def try_recording(wizard, answer: str) -> None:
@@ -553,4 +569,5 @@ say(
     "autostart": autostart,
     "update": update,
     "power-failure": power_failure,
+    "setup-says": setup_says,
 }[sys.argv[2]]()

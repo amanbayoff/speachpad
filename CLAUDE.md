@@ -66,7 +66,7 @@ Windows natijasi: `gh api repos/amanbayoff/speachpad/actions/jobs/<id>/logs`. `P
 - Model uchun til tanlovi faqat maslahat, qat'iy filtr emas.
 - Modellar mustaqil: faqat GPU paketi bo'lsa ham dastur ishlashi kerak (`engine.model_ready`, `gpu_only`). Kichik fayllar ikkala paketda umumiy, `packs.remove` ularni saqlaydi.
 - Dialog (modal) ochiq paytda xabarni asosiy oynada ko'rsatma, orqada qoladi: `app.notice` alohida oynada, ekran pastida chiqadi.
-- GitHub relizidagi har bir fayl 2 GiB dan kichik bo'lishi shart, shuning uchun NVIDIA installer'i `.exe` + `.bin` fayllar.
+- GitHub relizidagi har bir fayl 2 GiB dan kichik bo'lishi shart, NVIDIA varianti eng kuchli 7z siqishda ham ≈2,5 GB. Shuning uchun u ikki fayl: `.exe` (dastur va CUDA) va `.bin` (fp16 modelning o'zi, `setup.iss` sha256 ni tekshiradi).
 - Ovoz fayli matndan ≈0,2 s keyin saqlanadi.
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
