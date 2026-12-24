@@ -204,7 +204,7 @@ class MainWindow(Framed, QMainWindow):
             self.tray.first_hide()
         else:
             event.accept()
-            QGuiApplication.instance().quit()
+            QGuiApplication.exit(0)
 
 
 class Wizard(Dialog):
@@ -506,7 +506,7 @@ class Interface:
         self.qt, self.app = qt, app
         theme.apply(qt, app.settings["theme"])
         self._theme = app.settings["theme"]
-        self.tray = Tray(app, qt.quit)
+        self.tray = Tray(app, self.quit)
         self.window = MainWindow(app, self.tray)
         self.window.setWindowIcon(self.tray.normal)
         qt.setWindowIcon(self.tray.normal)
@@ -521,6 +521,11 @@ class Interface:
         app.updater.found.connect(self._update_found)
         app.updater.ready.connect(self._update_ready)
         qt.styleHints().colorSchemeChanged.connect(self._system_theme)
+
+    @staticmethod
+    def quit() -> None:
+        """End the program. `quit()` of Qt asks the window first, and that one only hides into the tray."""
+        QGuiApplication.exit(0)
 
     def _tray_click(self, reason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -568,7 +573,7 @@ class Interface:
         if self.app.in_use:  # Never interrupt a dictation or a long file; try again soon.
             QTimer.singleShot(3000, lambda: self._update_ready(update))
         elif self.app.install_update():
-            self.qt.quit()
+            self.quit()
 
     def start(self) -> None:
         """Show the window and, when needed, the wizard or the changelog. Windows starts us into the tray."""

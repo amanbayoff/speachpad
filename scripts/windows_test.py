@@ -378,6 +378,14 @@ def frame() -> None:
     click(main, "Закрыть")
     check("close", wait(lambda: not USER.IsWindowVisible(handle), 5) is not None)
     stop_all()
+    settings(close_to_tray=False)
+    program = start()
+    main = window()
+    time.sleep(1)
+    click(main, "Закрыть")
+    code = wait(lambda: program.poll() is not None and str(program.returncode), 15)
+    check("without the tray the button ends the program cleanly", code == "0", code)
+    settings(close_to_tray=True)
 
 
 def modes() -> None:

@@ -69,6 +69,7 @@ def app(qt, tmp_path, monkeypatch):
     monkeypatch.setenv("SPEECHPAD_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("SPEECHPAD_MODELS", str(tmp_path / "models"))
     monkeypatch.setattr(app_module, "Engine", FakeEngine)
+    monkeypatch.setattr(app_module.desktop, "foreground", lambda: 0)  # Never type into a real window.
     app = app_module.App()
     app.notices, app.needed = [], []
     app.notice.connect(lambda text, _: app.notices.append(text))
