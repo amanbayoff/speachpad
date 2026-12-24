@@ -7,7 +7,7 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan `SpeechPad-…-setup.exe` faylini yuklab oling va oching. Administrator huquqi kerak emas.
 2. Windows "SmartScreen" ogohlantirsa: **Подробнее → Выполнить в любом случае**. Dastur pullik sertifikat bilan imzolanmagan, shuning uchun bu oyna chiqadi.
-3. Birinchi ochilishda dastur modelni (≈0,8 GB) o'zi yuklaydi. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
+3. Birinchi ochilishda dastur modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
 4. Mikrofon va tugmani tanlang, sinab ko'ring.
 
 **Talab:** 64-bitli Windows 10 (2004) yoki 11, 4 GB RAM (8 GB tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
@@ -16,30 +16,34 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 | Nima | Qanday |
 |---|---|
-| Yozishni boshlash va tugatish | `Ctrl+Alt+Space` (**Основные** bo'limida o'zgaradi) |
+| Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma va usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
+| Yozishni bekor qilish | yozish paytida `Esc`: matn hech qayerga yozilmaydi |
 | Yangi qator, nuqta, vergul | gap ichida ayting: "yangi qator", "nuqta", "vergul" / «новая строка», «точка» / «жаңа жол», «нүкте» |
 | Oxirgi matnni o'chirish | alohida ayting: "o'chir" / «удали» / «өшір», yoki **Отменить последнее** |
-| O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Основные** |
-| Ism va atamalar | **Команды → Личный словарь** |
+| O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Настройки → Языки и текст** |
+| Ism va atamalar | matndagi xato so'zni belgilab, **В словарь** ni bosing. Hammasi: **Настройки → Команды и словарь** |
+| Boshqa tilda qayta tanish | **История → Распознать заново** |
+| Tarixni tozalash | **История → Очистить историю** |
+| Windows bilan birga ochilishi | **Настройки → Вид и запуск** |
 | Audio yoki videodan matn | **Файлы** bo'limiga faylni tashlang, TXT, DOCX yoki SRT qilib saqlang |
-| Xotirani bo'shatish | **Система → Освободить память сейчас**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
+| Xotirani bo'shatish | **Настройки → Модели и память → Освободить**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
 
 Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
 
 ### Videokarta (ixtiyoriy)
 
-NVIDIA kartasi bo'lsa, **Система → Модели** bo'limida qo'shimcha paketni (≈3,1 GB) yuklash mumkin. U faqat tezlikni oshiradi: o'lchovda CPU va GPU modellarining aniqligi bir xil chiqdi. Videokarta xato bersa, dastur o'zi CPU'ga o'tadi.
+NVIDIA kartasi bo'lsa, birinchi ochilishda yoki **Настройки → Модели и память** bo'limida uning modelini (≈3,1 GB) yuklash mumkin. Protsessor modeli shart emas, bittasi yetarli. Ikkalasi ham bo'lsa, videokarta xato berganda dastur o'zi protsessorga o'tadi. O'lchovda ikki modelning aniqligi bir xil chiqdi.
 
 ### Yangilanish
 
-Dastur kuniga bir marta yangi versiyani tekshiradi (**О программе** bo'limida o'chiriladi) va faqat o'zgargan fayllarni yuklaydi. Model qayta yuklanmaydi. Keyin nima yangilangani haqida oyna chiqadi.
+Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О программе** bo'limida o'chiriladi) va faqat o'zgargan fayllarni yuklaydi. Model qayta yuklanmaydi. Keyin nima yangilangani haqida oyna chiqadi.
 
 ## Bilib qo'ying
 
 - Til tanlovi model uchun ko'rsatma, qat'iy filtr emas: belgilanmagan tilda gapirsangiz ham, u matn yozishi mumkin.
 - Administrator nomidan ochilgan dasturlarga Windows matn qo'yishga ruxsat bermaydi. Matnni SpeechPad oynasidan nusxalang.
 - **Отменить последнее** oxirgi matn uzunligicha Backspace bosadi. Diktovkadan keyin o'zingiz yozgan bo'lsangiz, o'sha harflar o'chadi.
-- Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Система** bo'limida o'zgaradi.
+- Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Настройки → Хранение данных** bo'limida o'zgaradi.
 
 ## O'lchovlar
 

@@ -10,6 +10,8 @@ log = logging.getLogger(__name__)
 WM_HOTKEY = 0x0312
 MOD = {"Alt": 1, "Ctrl": 2, "Shift": 4, "Win": 8}
 _NOREPEAT = 0x4000
+_VK_ESCAPE = 0x1B
+_MAIN, _ESCAPE, _ESCAPE_HELD = 1, 2, 3  # Ids for RegisterHotKey.
 
 _NAMES = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x14: "CapsLock", 0x20: "Space", 0x21: "PageUp",
@@ -57,22 +59,26 @@ class _Filter(QAbstractNativeEventFilter):
         from ctypes import wintypes
 
         # Do not test `message` itself: the pointer object of PySide6 is always false.
-        if wintypes.MSG.from_address(int(message)).message == WM_HOTKEY:
-            self._action()
+        event = wintypes.MSG.from_address(int(message))
+        if event.message == WM_HOTKEY:
+            self._action(event.wParam)
             return True, 0
         return False, 0
 
 
 class Hotkey(QObject):
-    """One global hotkey."""
+    """The global hotkey, and Esc while a recording runs."""
 
     pressed = Signal()
+    escape = Signal()
 
     def __init__(self):
         super().__init__()
         self._registered = False
+        self._modifiers = self._key = 0
+        self._escapes: list[int] = []
         if sys.platform == "win32":
-            self._filter = _Filter(self.pressed.emit)
+            self._filter = _Filter(lambda number: (self.pressed if number == _MAIN else self.escape).emit())
             QCoreApplication.instance().installNativeEventFilter(self._filter)
 
     def register(self, text: str) -> bool:
@@ -82,12 +88,32 @@ class Hotkey(QObject):
         if combination is None or sys.platform != "win32":
             return False
         modifiers, vk = combination
-        self._registered = bool(ctypes.windll.user32.RegisterHotKey(None, 1, modifiers | _NOREPEAT, vk))
+        self._registered = bool(ctypes.windll.user32.RegisterHotKey(None, _MAIN, modifiers | _NOREPEAT, vk))
+        self._modifiers, self._key = modifiers, vk
         log.info("Hotkey %s: %s", text, "registered" if self._registered else "refused by Windows")
         return self._registered
 
     def unregister(self) -> None:
         """Release the hotkey."""
         if self._registered:
-            ctypes.windll.user32.UnregisterHotKey(None, 1)
+            ctypes.windll.user32.UnregisterHotKey(None, _MAIN)
             self._registered = False
+
+    def is_down(self) -> bool:
+        """Whether the main key of the combination is still held."""
+        return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(self._key) & 0x8000)
+
+    def watch_escape(self) -> None:
+        """Take Esc from the other programs until `release_escape`. A held hotkey changes it to Ctrl+Alt+Esc."""
+        if sys.platform != "win32" or self._escapes:
+            return
+        for number, modifiers in ((_ESCAPE, 0), (_ESCAPE_HELD, self._modifiers)):
+            if (number == _ESCAPE or modifiers) and ctypes.windll.user32.RegisterHotKey(
+                None, number, modifiers | _NOREPEAT, _VK_ESCAPE
+            ):
+                self._escapes.append(number)
+
+    def release_escape(self) -> None:
+        """Give Esc back."""
+        while self._escapes:
+            ctypes.windll.user32.UnregisterHotKey(None, self._escapes.pop())

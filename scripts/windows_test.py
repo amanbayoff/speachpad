@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, dictation, power-failure, update
+Steps: first-start, dictation, window, modes, autostart, power-failure, update
 """
 
 import base64
@@ -18,11 +18,13 @@ from pathlib import Path
 
 import psutil
 from PIL import ImageGrab
-from pywinauto import Desktop
+from pywinauto import Desktop, mouse
 
 EXE = Path(sys.argv[1])
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
-VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20}
+VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B}
+USER = ctypes.windll.user32
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def say(text: str) -> None:
@@ -92,10 +94,80 @@ def click(parent, text: str, kind: str = "Button") -> None:
 
 def hotkey() -> None:
     """Press Ctrl+Alt+Space like a keyboard."""
-    for key in ("ctrl", "alt", "space"):
-        ctypes.windll.user32.keybd_event(VK[key], 0, 0, 0)
-    for key in ("space", "alt", "ctrl"):
-        ctypes.windll.user32.keybd_event(VK[key], 0, 2, 0)
+    press("ctrl", "alt", "space")
+    release("space", "alt", "ctrl")
+
+
+def press(*keys: str) -> None:
+    """Hold keys down."""
+    for key in keys:
+        USER.keybd_event(VK[key], 0, 0, 0)
+
+
+def release(*keys: str) -> None:
+    """Let keys go."""
+    for key in keys:
+        USER.keybd_event(VK[key], 0, 2, 0)
+
+
+def settings(**values) -> None:
+    """Change the settings file while the program is closed."""
+    path = DATA / "settings.json"
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({**old, **values}), encoding="utf-8")
+
+
+def says(parent, text: str) -> bool:
+    """Whether a window shows a text that contains `text`."""
+    return any(text in (t.window_text() or "") for t in parent.descendants(control_type="Text"))
+
+
+def centered(title: str) -> None:
+    """Check that a panel is in the middle of the lower edge of the screen."""
+    panel = wait(
+        lambda: next(
+            (w for w in Desktop(backend="win32").windows(visible_only=True) if w.window_text() == title), None
+        ),
+        5,
+        0.02,
+    )
+    check(f"«{title}» is shown", panel is not None)
+    place, width, height = panel.rectangle(), USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
+    middle = abs((place.left + place.right) / 2 - width / 2) <= 2
+    check(f"«{title}» is in the middle below", middle and place.top > height * 0.7 and place.bottom < height, place)
+
+
+class Target:
+    """Another program with a text field."""
+
+    def __init__(self):
+        self.root = tkinter.Tk()
+        self.root.title("Target")
+        self.root.geometry("620x300+40+40")
+        self.root.attributes("-topmost", True)
+        self.field = tkinter.Text(self.root)
+        self.field.pack()
+
+    def focus(self) -> None:
+        """Put the cursor into the field."""
+        self.root.focus_force()
+        self.field.focus_set()
+        self.until(lambda: False, 0.5)
+
+    def text(self) -> str:
+        """Return what was typed."""
+        return self.field.get("1.0", "end-1c")
+
+    def until(self, condition, seconds: float = 60) -> float:
+        """Keep the window alive until something happens; -1 means it did not."""
+        began = time.monotonic()
+        while time.monotonic() - began < seconds:
+            self.root.update()
+            if condition():
+                return time.monotonic() - began
+            time.sleep(0.01)
+        return -1.0
 
 
 def engines() -> list[psutil.Process]:
@@ -116,10 +188,23 @@ def stop_all() -> None:
 def first_start() -> None:
     """No model yet: the wizard downloads it."""
     began = time.monotonic()
-    start()
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     wizard = window("SpeechPad — первый запуск")
     say(f"start of the program: {time.monotonic() - began:.1f} s")
     picture("wizard")
+    click(wizard, "Пропустить")  # The microphone can be tried before any model is there.
+    for _ in range(2):
+        time.sleep(0.4)
+        click(wizard, "Далее  →")
+    time.sleep(0.4)
+    click(wizard, "●  Начать тестовую запись")
+    check("the test recording starts without a model", wait(lambda: says(wizard, "Говорите"), 5) is not None)
+    picture("wizard-test")
+    click(wizard, "Остановить")
+    check("the microphone test answers without a model", wait(lambda: says(wizard, "Микрофон работает"), 5) is not None)
+    for _ in range(3):
+        click(wizard, "Назад")
+        time.sleep(0.4)
     began = time.monotonic()
     click(wizard, "Загрузить")
     time.sleep(6)
@@ -129,6 +214,10 @@ def first_start() -> None:
     for _ in range(3):
         click(wizard, "Далее  →")
         time.sleep(0.5)
+    click(wizard, "●  Начать тестовую запись")
+    time.sleep(0.5)
+    click(wizard, "Остановить")
+    check("the wizard shows what was said", wait(lambda: says(wizard, "Internet"), 60) is not None)
     picture("wizard-end")
     click(wizard, "Готово")
     main = window()
@@ -145,23 +234,9 @@ def dictation() -> None:
     main = window()
     time.sleep(2)
     main.close()
-    root = tkinter.Tk()
-    root.title("Target")
-    root.geometry("620x300+40+40")
-    root.attributes("-topmost", True)
-    field = tkinter.Text(root)
-    field.pack()
-
-    def until(condition, seconds: float = 60) -> float:
-        began = time.monotonic()
-        while time.monotonic() - began < seconds:
-            root.update()
-            if condition():
-                return time.monotonic() - began
-            time.sleep(0.01)
-        return -1.0
-
-    text = lambda: field.get("1.0", "end-1c")  # noqa: E731
+    centered("SpeechPad: сообщение")
+    target = Target()
+    root, field, until, text = target.root, target.field, target.until, target.text
     root.clipboard_clear()
     root.clipboard_append("old clipboard")
     root.update()
@@ -170,6 +245,7 @@ def dictation() -> None:
     until(lambda: False, 1)
     hotkey()
     until(lambda: False, 0.7)
+    centered("SpeechPad: запись")
     picture("recording")
     hotkey()
     took = until(text)
@@ -201,9 +277,11 @@ def dictation() -> None:
     click(main, "Отменить последнее")
     until(lambda: len(text()) == len(first), 10)
     check("undo removed the last text only", text() == first, repr(text()))
-    click(main, "Система", "CheckBox")
+    click(main, "Настройки")
+    until(lambda: False, 0.5)
+    click(main, "Модели и память", "CheckBox")
     until(lambda: False, 1.5)
-    picture("system")
+    picture("models")
     click(main, "Освободить память сейчас")
     check("free memory ends the engine", wait(lambda: not engines(), 10) is not None)
     before = text()
@@ -221,7 +299,180 @@ def dictation() -> None:
     say(f"recordings right after the text: {len(recordings())}")
     wait(lambda: len(recordings()) >= 3, 5)  # They are written after the text was sent.
     check("recordings are saved", len(recordings()) == 3, [p.stat().st_size for p in recordings()])
+    click(main, "История", "CheckBox")
+    until(lambda: False, 1)
+    picture("history")
+    click(main, "Очистить историю")
+    question = window("Очистить историю?", 10)
+    picture("clear")
+    click(question, "Удалить всё")
+    check("one button deletes all recordings", wait(lambda: not recordings(), 5) is not None)
+    check("and all texts", wait(lambda: says(main, "Записей нет"), 5) is not None)
     root.destroy()
+    stop_all()
+
+
+def frame() -> None:
+    """Our own title bar must behave like the one of Windows."""
+    from ctypes import wintypes
+
+    start()
+    main = window()
+    time.sleep(1.5)
+    handle = wintypes.HWND(main.handle)
+
+    def inside() -> tuple[int, int, int, int]:
+        area, origin = wintypes.RECT(), wintypes.POINT(0, 0)
+        USER.GetClientRect(handle, ctypes.byref(area))
+        USER.ClientToScreen(handle, ctypes.byref(origin))
+        return origin.x, origin.y, origin.x + area.right, origin.y + area.bottom
+
+    def kind(x: int, y: int) -> int:
+        return USER.SendMessageW(handle, 0x0084, 0, ctypes.c_ssize_t((y & 0xFFFF) << 16 | x & 0xFFFF))
+
+    normal = inside()
+    whole = main.rectangle()
+    check("the old title bar is gone", normal == (whole.left, whole.top, whole.right, whole.bottom), (normal, whole))
+    left, top, right, bottom = normal
+    kinds = [kind(*p) for p in ((left + 300, top + 20), (left + 1, bottom - 200), (right - 20, top + 20),
+                                (right - 1, bottom - 1), (left + 400, top + 300))]  # fmt: skip
+    check("title, edge, button, corner and contents are told apart", kinds == [2, 10, 1, 17, 1], kinds)
+    picture("window")
+    mouse.press(coords=(left + 300, top + 20))
+    for step in range(1, 11):
+        mouse.move(coords=(left + 300 + step * 4, top + 20 + step * 3))
+        time.sleep(0.02)
+    mouse.release(coords=(left + 340, top + 50))
+    time.sleep(0.5)
+    moved = inside()
+    check("the title drags the window", moved[0] > left + 20 and moved[1] > top + 15, (normal, moved))
+    check("dragging keeps the size", (moved[2] - moved[0], moved[3] - moved[1]) == (right - left, bottom - top))
+    click(main, "Развернуть")
+    time.sleep(1)
+    work = wintypes.RECT()
+    USER.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
+    picture("maximized")
+    screen = (work.left, work.top, work.right, work.bottom)
+    check(
+        "maximised fills the screen above the taskbar", USER.IsZoomed(handle) and inside() == screen, (inside(), screen)
+    )
+    click(main, "Восстановить")
+    time.sleep(1)
+    check("and comes back to its size", not USER.IsZoomed(handle) and inside() == moved, (inside(), moved))
+    mouse.double_click(coords=(moved[0] + 300, moved[1] + 20))
+    check("a double click on the title maximises", wait(lambda: USER.IsZoomed(handle), 5) is not None)
+    time.sleep(0.5)
+    click(main, "Восстановить")
+    time.sleep(0.5)
+    click(main, "Свернуть")
+    check("minimise", wait(lambda: USER.IsIconic(handle), 5) is not None)
+    subprocess.Popen([str(EXE)])
+    check("the second start brings it back", wait(lambda: not USER.IsIconic(handle), 10) is not None)
+    time.sleep(0.5)
+    check("with the same size", inside() == moved, (inside(), moved))
+    click(main, "Настройки")
+    for name in ("Диктовка", "Языки и текст", "Микрофон", "Команды и словарь", "Хранение данных", "Вид и запуск"):
+        click(main, name, "CheckBox")
+        time.sleep(0.4)
+    picture("settings")
+    click(main, "Закрыть")
+    check("close", wait(lambda: not USER.IsWindowVisible(handle), 5) is not None)
+    stop_all()
+    settings(close_to_tray=False)
+    program = start()
+    main = window()
+    time.sleep(1)
+    click(main, "Закрыть")
+    code = wait(lambda: program.poll() is not None and str(program.returncode), 15)
+    check("without the tray the button ends the program cleanly", code == "0", code)
+    settings(close_to_tray=True)
+
+
+def modes() -> None:
+    """Esc cancels; a held key records until it is let go."""
+    target = Target()
+    texts = lambda: len(list((DATA / "audio").glob("*.ogg")))  # noqa: E731
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    time.sleep(1.5)
+    main.close()
+    target.focus()
+    hotkey()
+    target.until(lambda: False, 0.7)
+    press("esc")
+    release("esc")
+    centered("SpeechPad: сообщение")
+    picture("cancelled")
+    target.until(lambda: False, 8)
+    check("Esc cancels the recording", not target.text() and not texts(), repr(target.text()))
+    hotkey()
+    target.until(lambda: False, 0.4)
+    hotkey()
+    check("the next dictation works", target.until(target.text) > 0, repr(target.text()))
+    first = target.text()
+    stop_all()
+
+    settings(hotkey_mode="hold")
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    time.sleep(1.5)
+    main.close()
+    target.focus()
+    press("ctrl", "alt", "space")
+    target.until(lambda: False, 6)
+    check("nothing is typed while the key is held", target.text() == first)
+    release("space", "alt", "ctrl")
+    check("letting go types the text", target.until(lambda: len(target.text()) > len(first)) > 0, repr(target.text()))
+    target.until(lambda: False, 1)
+    before = target.text()
+    press("ctrl", "alt", "space")
+    target.until(lambda: False, 0.5)
+    press("esc")
+    release("esc", "space", "alt", "ctrl")
+    target.until(lambda: False, 5)
+    check("Esc cancels a held recording too", target.text() == before, repr(target.text()))
+    settings(hotkey_mode="toggle")
+    target.root.destroy()
+    stop_all()
+
+
+def autostart() -> None:
+    """The switch writes the Run key, and that command starts the program without a window."""
+    import winreg
+
+    def command() -> str:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+                return winreg.QueryValueEx(key, "SpeechPad")[0]
+        except OSError:
+            return ""
+
+    start()
+    main = window()
+    click(main, "Настройки")
+    click(main, "Вид и запуск", "CheckBox")
+    time.sleep(0.5)
+    check("autostart is off at first", not command())
+    click(main, "Запускать вместе с Windows", "CheckBox")
+    check("the switch turns it on", wait(command, 5) is not None, command())
+    picture("autostart")
+    click(main, "Запускать вместе с Windows", "CheckBox")
+    check("and off", wait(lambda: not command(), 5) is not None)
+    click(main, "Запускать вместе с Windows", "CheckBox")  # Stays on: the uninstaller must remove it.
+    wait(command, 5)
+    stop_all()
+    subprocess.Popen(command(), env={**os.environ, "SPEECHPAD_FAKE_MIC": os.environ["TEST_WAV"]})
+    time.sleep(8)
+    shown = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
+    running = any(p.name() == EXE.name for p in psutil.process_iter())
+    check("Windows starts it into the tray", running and "SpeechPad" not in shown, shown)
+    target = Target()
+    target.focus()
+    hotkey()
+    centered("SpeechPad: запись")
+    press("esc")
+    release("esc")
+    target.root.destroy()
     stop_all()
 
 
@@ -229,10 +480,7 @@ def update() -> None:
     """Move to a newer version through the buttons of the program."""
     log = DATA / "speechpad.log"
     log.unlink(missing_ok=True)
-    settings = DATA / "settings.json"  # The program looks for updates once a day; let it look again.
-    values = json.loads(settings.read_text(encoding="utf-8"))
-    values["last_update_check"] = ""
-    settings.write_text(json.dumps(values), encoding="utf-8")
+    settings(last_update_check="", wizard_done=True)  # The program looks for updates once a day; let it look again.
     start(SPEECHPAD_UPDATE_URL=os.environ["TEST_MANIFEST"])
     offer = window("Доступно обновление", 30)
     picture("update-offer")
@@ -272,4 +520,12 @@ say(
         }
     )
 )
-{"first-start": first_start, "dictation": dictation, "update": update, "power-failure": power_failure}[sys.argv[2]]()
+{
+    "first-start": first_start,
+    "dictation": dictation,
+    "window": frame,
+    "modes": modes,
+    "autostart": autostart,
+    "update": update,
+    "power-failure": power_failure,
+}[sys.argv[2]]()

@@ -18,6 +18,8 @@ DEFAULTS = {
     "language": "uz",
     "uz_alphabet": "old",
     "hotkey": "Ctrl+Alt+Space",
+    "hotkey_mode": "toggle",
+    "escape_cancels": True,
     "output": "e2e",
     "indicator": True,
     "sound": True,
@@ -45,6 +47,7 @@ MAX_ROWS = 2000
 MAX_FILE = 5 * 2**20
 _CHOICES = {
     "uz_alphabet": ("old", "new", "cyrillic"),
+    "hotkey_mode": ("toggle", "hold"),
     "output": ("e2e", "raw"),
     "theme": ("system", "light", "dark"),
     "device": ("auto", "cpu", "gpu"),

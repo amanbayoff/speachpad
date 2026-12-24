@@ -63,6 +63,8 @@ Type: dirifempty; Name: "{app}"
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
+  if Step = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SpeechPad');
   if (Step = usPostUninstall) and DirExists(ExpandConstant('{localappdata}\SpeechPad')) and not UninstallSilent then
     if MsgBox('Удалить также модель, историю и настройки?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{localappdata}\SpeechPad'), True, True, True);

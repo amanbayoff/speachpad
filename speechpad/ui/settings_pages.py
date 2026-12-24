@@ -1,4 +1,4 @@
-"""Pages with settings: general, system, commands, microphone, about."""
+"""The section "Настройки": one page for each category."""
 
 import logging
 
@@ -8,9 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QDialog,
     QFileDialog,
-    QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -33,11 +31,15 @@ from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
 from speechpad.text.commands import ACTIONS
 from speechpad.ui import theme
-from speechpad.ui.widgets import Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row
+from speechpad.ui.dialogs import EntryDialog, confirm
+from speechpad.ui.frame import Dialog
+from speechpad.ui.widgets import Button, Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row
+from speechpad.win import autostart
 
 log = logging.getLogger(__name__)
 COMMAND_LANGUAGES = [("uz", "Узбекский"), ("ru", "Русский"), ("kk", "Казахский")]
 KEEP = [(1, "1 день"), (7, "7 дней"), (30, "30 дней"), (90, "90 дней"), (0, "Всегда")]
+HOTKEY_MODES = [("toggle", "Нажать и ещё раз нажать"), ("hold", "Удерживать, пока говорю")]
 
 
 def hotkey_field(app, error) -> HotkeyEdit:
@@ -59,13 +61,74 @@ def hotkey_field(app, error) -> HotkeyEdit:
     return field
 
 
-class GeneralPage(Page):
-    """Languages and behaviour."""
+class SettingsPage(Page):
+    """A category of the settings. Its controls follow the settings by themselves."""
+
+    def __init__(self, app, title: str):
+        super().__init__(title, "Настройки")
+        self.app = app
+        self._controls: list[tuple[str, Toggle | Choice]] = []
+        app.settings_changed.connect(self.refresh)
+
+    def toggle(self, card: Card, key: str, title: str, hint: str = "") -> Toggle:
+        """Add a switch for a setting."""
+        return self._add(
+            card, key, title, hint, Toggle(self.app.settings[key], lambda on: self.app.change(**{key: on}))
+        )
+
+    def choice(self, card: Card, key: str, title: str, items: list, hint: str = "") -> Choice:
+        """Add a list for a setting."""
+        change = lambda value: self.app.change(**{key: value})  # noqa: E731
+        return self._add(card, key, title, hint, Choice(items, self.app.settings[key], change, 250))
+
+    def _add(self, card, key, title, hint, control):
+        card.setting(title, control, hint)
+        self._controls.append((key, control))
+        return control
+
+    def refresh(self) -> None:
+        """Show the settings."""
+        for key, control in self._controls:
+            control.select(self.app.settings[key])
+
+
+class DictationPage(SettingsPage):
+    """The hotkey and what happens around a recording."""
 
     def __init__(self, app):
-        super().__init__("Основные настройки")
-        self.app = app
-        card = Card("Языки распознавания")
+        super().__init__(app, "Диктовка")
+        card = self.group("Клавиша записи")
+        self.key_error = label("", "error")
+        self.key_error.hide()
+        self.key = hotkey_field(app, self.key_error)
+        card.setting("Глобальная клавиша", self.key, "Работает в любой программе. Щёлкните по полю и нажмите клавиши")
+        card.add(self.key_error)
+        self.choice(
+            card,
+            "hotkey_mode",
+            "Способ записи",
+            HOTKEY_MODES,
+            "Удерживать: запись идёт, пока клавиша нажата, и текст вставляется, когда вы её отпустите",
+        )
+        self.toggle(
+            card, "escape_cancels", "Отмена клавишей Esc", "Во время записи Esc останавливает её, текст не вставляется"
+        )
+        card = self.group("Подсказки во время записи")
+        self.toggle(card, "indicator", "Индикатор записи", "Маленькая панель внизу экрана, её можно перетащить")
+        self.toggle(card, "sound", "Звуковой сигнал", "Короткий звук в начале и в конце записи")
+        self.body.addStretch(1)
+
+    def refresh(self) -> None:
+        """Show the settings."""
+        super().refresh()
+        self.key.show_value(self.app.settings["hotkey"])
+
+
+class LanguagesPage(SettingsPage):
+    """What is spoken and how it is written."""
+
+    def __init__(self, app):
+        super().__init__(app, "Языки и текст")
         search = QLineEdit(placeholderText="Поиск языка…", clearButtonEnabled=True)
         search.textChanged.connect(self._filter)
         self.grid = QGridLayout()
@@ -75,45 +138,19 @@ class GeneralPage(Page):
             box.clicked.connect(lambda _, c=code: self._language(c))
             self.boxes[code] = box
         hint = "Отмечайте только нужные языки. Модель считает это подсказкой: речь на другом языке она тоже может записать."
-        card.add(search, self.grid, label(hint, "muted", wrap=True))
-        self.body.addWidget(card)
+        self.group("Языки распознавания", search, self.grid, label(hint, "muted", wrap=True))
         self._filter("")
-
-        s, change = app.settings, app.change
-        card = Card()
-        self.auto = Toggle(s["auto_language"], lambda on: change(auto_language=on))
-        card.setting("Автоматическое определение языка", self.auto, "Среди отмеченных языков")
+        card = self.group("Текст")
+        self.toggle(card, "auto_language", "Автоматическое определение языка", "Среди отмеченных языков")
         alphabets = [
             ("old", "Старая латиница (oʻ gʻ sh ch)"),
             ("new", "Новая латиница (ö ğ ş ç)"),
             ("cyrillic", "Кириллица"),
         ]
-        self.alphabet = Choice(alphabets, s["uz_alphabet"], lambda v: change(uz_alphabet=v), 240)
-        card.setting("Алфавит узбекского языка", self.alphabet)
-        self.key_error = label("", "error")
-        self.key_error.hide()
-        self.key = hotkey_field(app, self.key_error)
-        card.setting("Глобальная клавиша", self.key, "Одно нажатие включает запись, второе останавливает")
-        card.add(self.key_error)
+        self.choice(card, "uz_alphabet", "Алфавит узбекского языка", alphabets)
         outputs = [("e2e", "Текст с пунктуацией"), ("raw", "Сырой текст")]
-        self.output = Choice(outputs, s["output"], lambda v: change(output=v), 240)
-        card.setting("Режим вывода", self.output)
-        self.body.addWidget(card)
-
-        card = Card()
-        self.indicator = Toggle(s["indicator"], lambda on: change(indicator=on))
-        card.setting("Индикатор записи на экране", self.indicator)
-        self.sound = Toggle(s["sound"], lambda on: change(sound=on))
-        card.setting("Звуковой сигнал", self.sound)
-        self.tray = Toggle(s["close_to_tray"], lambda on: change(close_to_tray=on))
-        card.setting("Сворачивать в трей при закрытии", self.tray)
-        card.setting("Язык интерфейса", label("Русский", "pill"))
-        themes = [("system", "Системная"), ("light", "Светлая"), ("dark", "Тёмная")]
-        self.theme = Choice(themes, s["theme"], lambda v: change(theme=v))
-        card.setting("Тема", self.theme)
-        self.body.addWidget(card)
+        self.choice(card, "output", "Режим вывода", outputs)
         self.body.addStretch(1)
-        app.settings_changed.connect(self.refresh)
         self.refresh()
 
     def _filter(self, text: str) -> None:
@@ -134,22 +171,107 @@ class GeneralPage(Page):
 
     def refresh(self) -> None:
         """Show the settings."""
-        s = self.app.settings
+        super().refresh()
         for code, box in self.boxes.items():
-            box.setChecked(code in s["languages"])
-        for toggle, name in (
-            (self.auto, "auto_language"),
-            (self.indicator, "indicator"),
-            (self.sound, "sound"),
-            (self.tray, "close_to_tray"),
-        ):
-            toggle.blockSignals(True)
-            toggle.setChecked(s[name])
-            toggle.blockSignals(False)
-        self.alphabet.select(s["uz_alphabet"])
-        self.output.select(s["output"])
-        self.theme.select(s["theme"])
-        self.key.show_value(s["hotkey"])
+            box.setChecked(code in self.app.settings["languages"])
+
+
+class LookPage(SettingsPage):
+    """Theme, start with Windows, tray."""
+
+    def __init__(self, app):
+        super().__init__(app, "Вид и запуск")
+        card = self.group("Оформление")
+        self.choice(card, "theme", "Тема", [("system", "Как в Windows"), ("light", "Светлая"), ("dark", "Тёмная")])
+        card.setting("Язык интерфейса", label("Русский", "pill"))
+        card = self.group("Запуск")
+        self.autostart = Toggle(autostart.enabled(), self._autostart)
+        self.autostart.setEnabled(autostart.available())
+        card.setting("Запускать вместе с Windows", self.autostart, "Программа сразу ждёт клавишу и не открывает окно")
+        self.toggle(card, "close_to_tray", "Сворачивать в трей при закрытии", "Клавиша записи продолжает работать")
+        self.body.addStretch(1)
+
+    def shown(self) -> None:
+        """The task manager may have changed the start in the meantime."""
+        self.autostart.select(autostart.enabled())
+
+    def _autostart(self, on: bool) -> None:
+        if not autostart.switch(on):
+            self.autostart.select(not on)
+            self.app.notice.emit("Windows не разрешила изменить автозапуск", "error")
+
+
+class StoragePage(SettingsPage):
+    """What is kept on the disk and for how long."""
+
+    def __init__(self, app):
+        super().__init__(app, "Хранение данных")
+        card = self.group("История")
+        self.choice(card, "audio_days", "Срок хранения аудио", KEEP)
+        self.choice(card, "text_days", "Срок хранения текста", KEEP)
+        self.clear = clear_button(app, self)
+        card.setting("Удалить все тексты и аудио", self.clear, "Статистика слов сохранится")
+        self.used = label("", "muted")
+        card.add(self.used)
+        card = self.group("Настройки приложения")
+        buttons = QWidget()
+        inner = row(button("Экспорт", self._export), button("Импорт", self._import))
+        inner.setContentsMargins(0, 0, 0, 0)
+        buttons.setLayout(inner)
+        card.setting("Резервная копия настроек", buttons, "Сохраните настройки в файл или восстановите их из файла")
+        self.error = label("", "error")
+        self.error.hide()
+        card.add(self.error)
+        card.setting("Журнал системы", button("Открыть журнал", self._log), "Помогает найти причину ошибки")
+        self.body.addStretch(1)
+        app.history_changed.connect(lambda: self.isVisible() and self.shown())
+
+    def shown(self) -> None:
+        """Count what is stored."""
+        texts, files, size = self.app.history.size()
+        self.used.setText(
+            f"Сейчас хранится: текстов {texts}, аудио {files}" + (f" ({megabytes(size)})" if size else "")
+        )
+        self.clear.setEnabled(bool(texts or files))
+
+    def _log(self) -> None:
+        dialog = Dialog(self, "Журнал системы", resizable=True)
+        dialog.resize(820, 540)
+        view = QPlainTextEdit(readOnly=True)
+        path = data_dir() / "speechpad.log"
+        if path.exists():
+            view.setPlainText("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-1000:]))
+        view.moveCursor(view.textCursor().MoveOperation.End)
+        folder = button("Открыть папку", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(data_dir()))))
+        dialog.body.addWidget(view, 1)
+        dialog.body.addLayout(row(folder, None, button("Закрыть", dialog.accept)))
+        dialog.exec()
+
+    def _export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Экспорт настроек", "SpeechPad-settings.json", "JSON (*.json)")
+        if path:
+            try:
+                self.app.settings.export_to(path)
+            except OSError as error:
+                self._error(f"Файл не сохранён: {error.strerror}")
+            else:
+                self._error("")
+                self.app.notice.emit("Настройки сохранены", "info")
+
+    def _import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Импорт настроек", "", "JSON (*.json)")
+        if path:
+            try:
+                self.app.import_settings(path)
+            except ValueError as error:
+                self._error(str(error))
+            else:
+                self._error("")
+                self.app.notice.emit("Настройки восстановлены", "info")
+
+    def _error(self, text: str) -> None:
+        self.error.setText(text)
+        self.error.setVisible(bool(text))
 
 
 class PackRow(QWidget):
@@ -192,7 +314,7 @@ class PackRow(QWidget):
         self.bar.setVisible(busy)
         self.error.setVisible(bool(self.error.text()) and not busy)
         if not busy:
-            self.state.setText("Загружено" if ready else f"Не загружено · {megabytes(self.pack.size)}")
+            self.state.setText("Загружено" if ready else f"Не загружено · {megabytes(packs.remaining(self.pack))}")
 
     def _load(self) -> None:
         self.error.setText("")
@@ -228,12 +350,19 @@ class PackRow(QWidget):
         self.refresh()
 
 
-class SystemPage(Page):
-    """Memory, device, model files, log."""
+def model_rows(app) -> list[PackRow]:
+    """The model for the processor, and the one for the video card where it can work."""
+    rows = [PackRow(app, packs.BASE, "Работает на любом компьютере.")]
+    if packs.supported_gpu() or packs.installed(packs.GPU):
+        rows.append(PackRow(app, packs.GPU, "Для видеокарт с памятью от 4 ГБ: быстрее, точность та же."))
+    return rows
+
+
+class ModelsPage(SettingsPage):
+    """Model files, device and memory."""
 
     def __init__(self, app):
-        super().__init__("Система")
-        self.app = app
+        super().__init__(app, "Модели и память")
         cards = QHBoxLayout()
         cards.setSpacing(12)
         self.meters = []
@@ -243,34 +372,39 @@ class SystemPage(Page):
             card.add(label(title, "muted"), value, bar, note)
             cards.addWidget(card, 1)
             self.meters.append((value, bar, note))
-        self.body.addLayout(cards)
         self._timer = QTimer(self, interval=1500, timeout=self._measure)
 
-        card = Card("Модели")
-        self.packs = [
-            PackRow(app, packs.BASE, "Нужна для работы. После загрузки интернет не требуется."),
-            PackRow(app, packs.GPU, "Необязательно. Для видеокарт NVIDIA с памятью от 4 ГБ: быстрее, точность та же."),
-        ]
-        card.add(*self.packs)
-        self.body.addWidget(card)
-
         s, change = app.settings, app.change
+        card = self.group("Модели распознавания")
+        self.packs = model_rows(app)
+        card.add(label("Достаточно одной модели. После загрузки интернет не требуется.", "muted", wrap=True))
+        card.add(*self.packs)
+        devices = [("auto", "Авто"), ("cpu", "Процессор"), ("gpu", "Видеокарта")]
+        hint = "Авто: видеокарта, если её модель загружена и она свободна, иначе процессор"
+        self.choice(card, "device", "Устройство распознавания", devices, hint)
+        self.bench = label("", "muted", wrap=True)
+        self.bench.hide()
+        self.test = button("Начать тест", self._bench)
+        card.setting("Тест скорости", self.test, "Измеряет, как быстро этот компьютер распознаёт речь")
+        card.add(self.bench)
+
+        self.body.addWidget(label("Память", "group"))
+        self.body.addLayout(cards)
         card = Card()
-        self.device = Choice(
-            [("auto", "Авто"), ("cpu", "CPU"), ("gpu", "GPU")], s["device"], lambda v: change(device=v)
+        card.setting(
+            "Освободить память сейчас", button("Освободить", app.free_memory), "Модель загрузится снова при записи"
         )
-        card.setting("Устройство распознавания", self.device, "Авто: видеокарта, если она подходит, иначе процессор")
-        loads = [("start", "Сразу"), ("first", "При первой записи")]
-        self.load = Choice(loads, s["load"], lambda v: change(load=v))
-        card.setting("Загрузка модели в память", self.load)
-        unloads = [(5, "5 минут"), (15, "15 минут"), (30, "30 минут"), (0, "Никогда")]
-        self.unload = Choice(unloads, s["unload_minutes"], lambda v: change(unload_minutes=v))
-        card.setting("Выгружать модель без работы через", self.unload)
-        self.ram = Toggle(s["ram_unload"], self._ram)
-        card.setting("Выгрузка при заполнении RAM", self.ram)
+        loads = [("start", "При запуске программы"), ("first", "При первой записи")]
+        self.choice(card, "load", "Загрузка модели в память", loads)
+        unloads = [(5, "Через 5 минут"), (15, "Через 15 минут"), (30, "Через 30 минут"), (0, "Никогда")]
+        self.choice(card, "unload_minutes", "Выгружать модель без работы", unloads)
+        self.toggle(
+            card, "free_gpu_fullscreen", "Освобождать видеокарту в играх", "И в других полноэкранных программах"
+        )
+        self.toggle(card, "ram_unload", "Выгружать при нехватке памяти", "Когда оперативная память заполнена до порога")
         self.percent = QSlider(Qt.Orientation.Horizontal, minimum=50, maximum=98, value=s["ram_percent"])
         self.percent.setFixedWidth(160)
-        self.percent.setAccessibleName("Порог заполнения RAM")
+        self.percent.setAccessibleName("Порог заполнения памяти")
         self.percent_text = label("", "pill")
         self.percent.valueChanged.connect(lambda v: self.percent_text.setText(f"{v} %"))
         self.percent.sliderReleased.connect(lambda: change(ram_percent=self.percent.value()))
@@ -279,29 +413,12 @@ class SystemPage(Page):
         inner = row(self.percent, self.percent_text)
         inner.setContentsMargins(0, 0, 0, 0)
         holder.setLayout(inner)
-        card.setting("Порог заполнения RAM", holder)
-        self.games = Toggle(s["free_gpu_fullscreen"], lambda on: change(free_gpu_fullscreen=on))
-        card.setting("Освобождать GPU в играх и полноэкранных приложениях", self.games)
-        self.bench = label("", "muted", wrap=True)
-        self.test = button("Тест скорости", self._bench)
-        card.add(row(button("Освободить память сейчас", app.free_memory, primary=True), self.test, None), self.bench)
-        self.body.addWidget(card)
-
-        card = Card()
-        self.audio_days = Choice(KEEP, s["audio_days"], lambda v: change(audio_days=v))
-        card.setting("Срок хранения аудио", self.audio_days)
-        self.text_days = Choice(KEEP, s["text_days"], lambda v: change(text_days=v))
-        card.setting("Срок хранения текста", self.text_days)
-        card.setting("Журнал системы", button("Открыть журнал", self._log))
+        card.setting("Порог заполнения памяти", holder)
         self.body.addWidget(card)
         self.body.addStretch(1)
         app.engine.bench.connect(self._bench_done)
         app.engine.failed.connect(lambda *_: self.test.setEnabled(True))
-        app.settings_changed.connect(self.refresh)
         self.refresh()
-
-    def _ram(self, on: bool) -> None:
-        self.app.change(ram_unload=on)
 
     def _percent(self) -> None:
         if not self.percent.isSliderDown() and self.percent.value() != self.app.settings["ram_percent"]:
@@ -309,16 +426,8 @@ class SystemPage(Page):
 
     def refresh(self) -> None:
         """Show the settings."""
+        super().refresh()
         s = self.app.settings
-        self.device.select(s["device"])
-        self.load.select(s["load"])
-        self.unload.select(s["unload_minutes"])
-        self.audio_days.select(s["audio_days"])
-        self.text_days.select(s["text_days"])
-        for toggle, name in ((self.ram, "ram_unload"), (self.games, "free_gpu_fullscreen")):
-            toggle.blockSignals(True)
-            toggle.setChecked(s[name])
-            toggle.blockSignals(False)
         self.percent.setValue(s["ram_percent"])
         self.percent_text.setText(f"{s['ram_percent']} %")
         self.percent.setEnabled(s["ram_unload"])
@@ -369,11 +478,12 @@ class SystemPage(Page):
             restyle(bar, state=state)
 
     def _bench(self) -> None:
-        if not packs.installed(packs.BASE):
+        if not self.app.engine.model_ready:
             self.app.model_needed.emit()
             return
         self.test.setEnabled(False)
         self.bench.setText("Идёт тест…")
+        self.bench.show()
         self.app.load_model()
         self.app.engine.run_bench()
 
@@ -386,69 +496,32 @@ class SystemPage(Page):
         )
         self.bench.setText(text.replace(".", ","))
 
-    def _log(self) -> None:
-        dialog = QDialog(self, windowTitle="Журнал системы")
-        dialog.resize(760, 480)
-        view = QPlainTextEdit(readOnly=True)
-        path = data_dir() / "speechpad.log"
-        if path.exists():
-            view.setPlainText("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-1000:]))
-        view.moveCursor(view.textCursor().MoveOperation.End)
-        folder = button("Открыть папку", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(data_dir()))))
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(view)
-        layout.addLayout(row(folder, None, button("Закрыть", dialog.accept)))
-        dialog.exec()
+
+def clear_button(app, parent) -> QPushButton:
+    """The button that deletes the whole history after a question."""
+
+    def ask() -> None:
+        texts, files, size = app.history.size()
+        what = f"Будут удалены все тексты ({texts}) и аудиозаписи ({files}{', ' + megabytes(size) if size else ''})."
+        if confirm(parent, "Очистить историю?", what + " Вернуть их будет нельзя.", "Удалить всё"):
+            app.clear_history()
+
+    result = button("Очистить историю", ask)
+    result.setObjectName("danger")
+    return result
 
 
-class EntryDialog(QDialog):
-    """Edits one row of a table."""
-
-    def __init__(self, parent, title: str, fields: list[tuple[str, str, object, list | None]]):
-        super().__init__(parent, windowTitle=title)
-        self.setMinimumWidth(420)
-        form = QFormLayout(self)
-        form.setSpacing(12)
-        self.fields = {}
-        for key, name, value, items in fields:
-            field = Choice(items, value, lambda _: None) if items else QLineEdit(value)
-            self.fields[key] = field
-            form.addRow(name, field)
-        self.error = label("Заполните все поля", "error")
-        self.error.hide()
-        form.addRow(self.error)
-        save = button("Сохранить", self._save, primary=True)
-        save.setDefault(True)
-        form.addRow(row(None, button("Отмена", self.reject), save))
-
-    def values(self) -> dict:
-        """Return the entered values."""
-        return {k: f.currentData() if isinstance(f, Choice) else f.text().strip() for k, f in self.fields.items()}
-
-    def _save(self) -> None:
-        if all(self.values().values()):
-            self.accept()
-            return
-        self.error.show()
-        for field in self.fields.values():
-            if isinstance(field, QLineEdit):
-                restyle(field, error=not field.text().strip())
-
-
-class CommandsPage(Page):
+class CommandsPage(SettingsPage):
     """Voice commands and the personal dictionary."""
 
     def __init__(self, app):
-        super().__init__("Команды и словарь")
-        self.app = app
-        s = app.settings
-        card = Card()
-        self.enabled = Toggle(s["commands_enabled"], lambda on: (app.change(commands_enabled=on), self.refresh()))
+        super().__init__(app, "Команды и словарь")
+        card = self.group("Голосовые команды")
         hint = "Знаки и переносы работают внутри фразы. «Отменить ввод» и «Копировать» — только если сказаны отдельно."
-        card.setting("Голосовые команды", self.enabled, hint)
+        self.toggle(card, "commands_enabled", "Выполнять команды из речи", hint)
         self.chips = {}
         for code, name in COMMAND_LANGUAGES:
-            chip = QPushButton(name, checkable=True)
+            chip = Button(name, checkable=True)
             chip.setObjectName("chip")
             chip.clicked.connect(self._languages)
             self.chips[code] = chip
@@ -456,15 +529,13 @@ class CommandsPage(Page):
         card.add(row(*self.chips.values(), None, self.add_command))
         self.commands = self._table(["Фраза", "Действие", "Язык"])
         card.add(self.commands)
-        self.body.addWidget(card)
-        card = Card()
+        card = self.group("Личный словарь")
         add_word = button("＋ Добавить слово", lambda: self._edit("dictionary", None))
-        card.add(row(label("Личный словарь", "cardTitle"), None, add_word))
+        hint = "Слова, которые модель пишет неправильно: имена, названия, термины."
+        card.add(row(label(hint, "muted"), None, add_word))
         self.words = self._table(["Как распознаётся", "Правильное написание"])
         card.add(self.words)
-        self.body.addWidget(card)
         self.body.addStretch(1)
-        app.settings_changed.connect(self.refresh)
         self.refresh()
 
     @staticmethod
@@ -489,10 +560,8 @@ class CommandsPage(Page):
 
     def refresh(self) -> None:
         """Fill the tables."""
+        super().refresh()
         s = self.app.settings
-        self.enabled.blockSignals(True)
-        self.enabled.setChecked(s["commands_enabled"])
-        self.enabled.blockSignals(False)
         for code, chip in self.chips.items():
             chip.setChecked(code in s["command_languages"])
             chip.setEnabled(s["commands_enabled"])
@@ -573,11 +642,11 @@ class MicrophoneTest(QWidget):
         self.signal = label("", "muted")
         self.start = button("●  Начать тестовую запись", self._start, primary=True)
         self.stop = button("Остановить", app.stop_recording)
-        self.text = label("Результат тестовой записи появится здесь.", "muted", wrap=True)
+        self.text = label("", "muted", wrap=True)
         self.text.setMinimumHeight(40)
         if choose:
             card = Card("Устройство ввода")
-            card.add(row(self.choice, button("Обновить", lambda: self.fill(True))), self.none)
+            card.add(row(self.choice, button("Обновить", lambda: self.fill(True))))
             card.body.itemAt(1).layout().setStretch(0, 1)
             layout.addWidget(card)
         if record:
@@ -586,35 +655,47 @@ class MicrophoneTest(QWidget):
             card.add(row(label("Уровень входящего сигнала"), None, self.signal), self.level)
             card.add(row(self.start, self.stop, None), self.text)
             layout.addWidget(card)
+        layout.addWidget(self.none)
         app.status_changed.connect(self._status)
         self.tested = False
-        self._testing = False
+        self._testing = self._found = False
 
     def fill(self, refresh: bool = False) -> None:
         """List the devices."""
         names = audio.microphones(refresh and not self.app.recording)
         self.choice.fill([("", "По умолчанию"), *((n, n) for n in names)], self.app.settings["microphone"])
         self.none.setVisible(not names)
-        self.start.setEnabled(bool(names))
+        self._found = bool(names)
+        if not self._testing and not self.tested:
+            ready = self.app.engine.model_ready
+            self.text.setText(
+                "Результат тестовой записи появится здесь."
+                if ready
+                else "Модель ещё не загружена, поэтому проверится только микрофон: слышит ли он вас."
+            )
         self._status()
 
     def _start(self) -> None:
         self._testing = self.app.start_recording(self._done)
-        if self._testing:
-            self.text.setText("Говорите…")
+        self.text.setText(
+            "Говорите… Затем нажмите «Остановить»."
+            if self._testing
+            else "Микрофон не включился. Проверьте подключение и доступ: Параметры Windows → Конфиденциальность → Микрофон."
+        )
+        self._status()
 
-    def _done(self, text: str) -> None:
-        self._testing, self.tested = False, bool(text)
-        self.text.setText(text or "Речь не распознана. Проверьте микрофон и повторите.")
+    def _done(self, text: str, note: str) -> None:
+        self._testing, self.tested = False, True
+        self.text.setText(text or note or "Речь не распознана. Проверьте микрофон и повторите.")
 
     def _status(self) -> None:
         if not self.isVisible():
             return
         recording, level = self.app.recording, self.app.recorder.level
         self.level.setValue(round(100 * level))
-        self.signal.setText(("Сигнал обнаружен" if level > 0.25 else "Тихо") if recording else "")
+        self.signal.setText(("Сигнал обнаружен" if level > audio.HEARD else "Тихо") if recording else "")
         self.stop.setEnabled(recording)
-        self.start.setEnabled(not recording and not self._testing)
+        self.start.setEnabled(self._found and not recording and not self._testing)
         if self._testing and not recording:
             self.text.setText("Загрузка модели…" if self.app.status == "loading" else "Распознавание…")
 
@@ -624,11 +705,11 @@ class MicrophoneTest(QWidget):
             self.app.stop_recording()
 
 
-class MicrophonePage(Page):
+class MicrophonePage(SettingsPage):
     """Input device."""
 
     def __init__(self, app):
-        super().__init__("Настройки микрофона")
+        super().__init__(app, "Микрофон")
         self.test = MicrophoneTest(app)
         self.body.addWidget(self.test)
         self.body.addStretch(1)
@@ -642,12 +723,11 @@ class MicrophonePage(Page):
         self.test.hide_test()
 
 
-class AboutPage(Page):
-    """Version, updates, export of the settings."""
+class AboutPage(SettingsPage):
+    """Version and updates."""
 
     def __init__(self, app, show_news):
-        super().__init__("О программе")
-        self.app = app
+        super().__init__(app, "О программе")
         card = Card(spacing=6)
         picture = label()
         picture.setPixmap(theme.app_icon().pixmap(64, 64))
@@ -660,7 +740,7 @@ class AboutPage(Page):
             card.body.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
         self.body.addWidget(card)
 
-        card = Card("Обновления")
+        card = self.group("Обновления")
         self.state = label("Загружаются только изменённые файлы. Модель не скачивается заново.", "muted", wrap=True)
         self.bar = QProgressBar(textVisible=False, maximum=1000)
         self.bar.hide()
@@ -670,22 +750,9 @@ class AboutPage(Page):
         self.stop = button("Остановить", app.updater.cancel)
         self.stop.hide()
         news = button("Что нового", lambda: show_news(updater.changelog()))
-        self.auto = Toggle(app.settings["check_updates"], lambda on: app.change(check_updates=on))
-        card.setting(
-            "Проверять обновления раз в день", self.auto, "Программа только читает номер новой версии с GitHub"
-        )
+        hint = "Программа только читает номер новой версии с GitHub"
+        self.toggle(card, "check_updates", "Проверять обновления раз в день", hint)
         card.add(self.state, self.bar, row(self.check, self.get, self.stop, news, None))
-        self.body.addWidget(card)
-
-        card = Card("Настройки приложения")
-        card.add(label("Сохраните настройки в файл или восстановите их из резервной копии.", "muted", wrap=True))
-        self.error = label("", "error")
-        self.error.hide()
-        buttons = row(
-            button("Экспорт настроек", self._export, primary=True), button("Импорт настроек", self._import), None
-        )
-        card.add(buttons, self.error)
-        self.body.addWidget(card)
         credits = (
             "Модель GigaAM Multilingual v2 (MIT) · Silero VAD (MIT) · ONNX Runtime (MIT) · Qt (LGPL) · FFmpeg (LGPL)"
         )
@@ -723,29 +790,3 @@ class AboutPage(Page):
 
     def _failed(self, message: str) -> None:
         self._show(message or "Загрузка остановлена")
-
-    def _export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Экспорт настроек", "SpeechPad-settings.json", "JSON (*.json)")
-        if path:
-            try:
-                self.app.settings.export_to(path)
-            except OSError as error:
-                self._error(f"Файл не сохранён: {error.strerror}")
-            else:
-                self._error("")
-                self.app.notice.emit("Настройки сохранены", "info")
-
-    def _import(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Импорт настроек", "", "JSON (*.json)")
-        if path:
-            try:
-                self.app.import_settings(path)
-            except ValueError as error:
-                self._error(str(error))
-            else:
-                self._error("")
-                self.app.notice.emit("Настройки восстановлены", "info")
-
-    def _error(self, text: str) -> None:
-        self.error.setText(text)
-        self.error.setVisible(bool(text))
