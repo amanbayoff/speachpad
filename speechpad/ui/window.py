@@ -228,8 +228,11 @@ class Wizard(Dialog):
         self.next = button("Далее  →", self._next, primary=True)
         layout.addLayout(row(self.back, self.skip, None, self.count, None, self.next))
 
+        ready = app.engine.model_ready  # An offline setup brings the model with it.
         model = self._step(
-            "Загрузите модель", "Она распознаёт речь прямо на этом компьютере. Интернет нужен только сейчас."
+            "Модель уже установлена" if ready else "Загрузите модель",
+            "Она распознаёт речь прямо на этом компьютере. "
+            + ("Интернет не нужен." if ready else "Интернет нужен только сейчас."),
         )
         self.models = model_rows(app)
         for item in self.models:
@@ -264,7 +267,7 @@ class Wizard(Dialog):
         test.addStretch(1)
         app.installer.finished.connect(self._model_arrived)
         self._go(0)
-        self.models[0].load.setFocus()
+        (self.next if ready else self.models[0].load).setFocus()
 
     def _step(self, title: str, text: str) -> QVBoxLayout:
         page = QWidget()

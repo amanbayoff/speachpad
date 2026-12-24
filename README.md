@@ -5,9 +5,17 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 ## O'rnatish
 
-1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan `SpeechPad-…-setup.exe` faylini yuklab oling va oching. Administrator huquqi kerak emas.
+1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan bitta variantni yuklab oling va `.exe` ni oching. Administrator huquqi kerak emas.
+
+   | Fayl | Hajmi | Kimga |
+   |---|---|---|
+   | `SpeechPad-…-setup.exe` | ≈60 MB | internet bor: modelni dastur o'zi yuklaydi |
+   | `SpeechPad-…-offline-CPU.exe` | ≈0,9 GB | internetsiz kompyuterga, har qandayiga mos: model ichida |
+   | `SpeechPad-…-offline-NVIDIA.exe` va yonidagi `.bin` fayllar | ≈3 GB | internetsiz, NVIDIA videokartali kompyuterga. Hamma fayl bitta papkada tursin |
+
+   Uchala variant bir xil yangilanadi, model joyida qoladi.
 2. Windows "SmartScreen" ogohlantirsa: **Подробнее → Выполнить в любом случае**. Dastur pullik sertifikat bilan imzolanmagan, shuning uchun bu oyna chiqadi.
-3. Birinchi ochilishda dastur modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
+3. Oddiy variantda dastur birinchi ochilishda modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
 4. Mikrofon va tugmani tanlang, sinab ko'ring.
 
 **Talab:** 64-bitli Windows 10 (2004) yoki 11, 4 GB RAM (8 GB tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.

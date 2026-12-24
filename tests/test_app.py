@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from speechpad import app as app_module  # noqa: E402
 from speechpad import packs  # noqa: E402
@@ -238,6 +238,9 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
     app.engine.model_ready = True
     app.installer.finished.emit(packs.GPU.key)
     assert wizard.next.isEnabled()
+    title = "Модель уже установлена"  # An offline setup brings it.
+    assert not any(t.text() == title for t in wizard.findChildren(QLabel))
+    assert any(t.text() == title for t in Wizard(app, ui.window).findChildren(QLabel))
     ui.tray.hide()
 
 

@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, dictation, window, modes, autostart, power-failure, update
+Steps: first-start, offline-start, dictation, window, modes, autostart, power-failure, update
 """
 
 import base64
@@ -214,10 +214,7 @@ def first_start() -> None:
     for _ in range(3):
         click(wizard, "Далее  →")
         time.sleep(0.5)
-    click(wizard, "●  Начать тестовую запись")
-    time.sleep(0.5)
-    click(wizard, "Остановить")
-    check("the wizard shows what was said", wait(lambda: says(wizard, "Internet"), 60) is not None)
+    try_recording(wizard, "Internet")
     picture("wizard-end")
     click(wizard, "Готово")
     main = window()
@@ -225,6 +222,33 @@ def first_start() -> None:
     main.close()
     time.sleep(1)
     check("closing the window keeps the program in the tray", any(p.name() == EXE.name for p in psutil.process_iter()))
+    stop_all()
+
+
+def try_recording(wizard, answer: str) -> None:
+    """Record on the last page of the wizard and wait for a text."""
+    click(wizard, "●  Начать тестовую запись")
+    time.sleep(0.5)
+    click(wizard, "Остановить")
+    check(f"the wizard answers «{answer}»", wait(lambda: says(wizard, answer), 60) is not None)
+
+
+def offline_start() -> None:
+    """The setup brought a model: the first start needs no internet."""
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    wizard = window("SpeechPad — первый запуск")
+    check(
+        "the wizard says that the model is there", wait(lambda: says(wizard, "Модель уже установлена"), 5) is not None
+    )
+    picture("wizard-offline")
+    for _ in range(3):
+        click(wizard, "Далее  →")
+        time.sleep(0.5)
+    # This computer has no video card, so the model for one can only explain that.
+    try_recording(wizard, "Internet" if (DATA / "models/base.ok").exists() else "Видеокарта NVIDIA не найдена")
+    picture("wizard-offline-end")
+    click(wizard, "Готово")
+    window()
     stop_all()
 
 
@@ -522,6 +546,7 @@ say(
 )
 {
     "first-start": first_start,
+    "offline-start": offline_start,
     "dictation": dictation,
     "window": frame,
     "modes": modes,

@@ -2,6 +2,14 @@
 #ifndef Version
   #define Version "1.0.0"
 #endif
+; Without `Edition` this is the small setup and the program downloads the model itself. `Edition` (CPU or NVIDIA) and
+; `Models` (a folder filled by `packs.install`) build a setup for computers without internet.
+#ifdef Edition
+  #define Name "SpeechPad-" + Version + "-offline-" + Edition
+#else
+  #define Edition ""
+  #define Name "SpeechPad-" + Version + "-setup"
+#endif
 
 [Setup]
 AppId={{7B0F2C5E-5B1B-4B52-9F0B-6D2C8C2F9A11}
@@ -18,12 +26,18 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 OutputDir=..\out
-OutputBaseFilename=SpeechPad-{#Version}-setup
+OutputBaseFilename={#Name}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\SpeechPad.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
+#if Edition == "NVIDIA"
+; A file of a GitHub release must be smaller than 2 GiB, so this setup is an .exe with .bin files next to it.
+DiskSpanning=yes
+DiskSliceSize=2100000000
+LZMANumBlockThreads=4
+#endif
 WizardStyle=modern
 CloseApplications=force
 RestartApplications=no
@@ -37,9 +51,22 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 [InstallDelete]
 ; A setup over an older version must not leave libraries that are no longer used.
 Type: filesandordirs; Name: "{app}\_internal"
+#if Edition != ""
+; What an interrupted download left behind.
+Type: files; Name: "{localappdata}\SpeechPad\models\*.part"
+#endif
 
 [Files]
 Source: "..\dist\SpeechPad\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+#if Edition != ""
+; The same files in the same place as after a download. The uninstaller asks about them, see [Code].
+Source: "{#Models}\*"; Excludes: "*.ok"; DestDir: "{localappdata}\SpeechPad\models"; Flags: ignoreversion nocompression uninsneveruninstall
+  #if Edition == "NVIDIA"
+Source: "{#Models}\cuda\*"; DestDir: "{localappdata}\SpeechPad\models\cuda"; Flags: ignoreversion uninsneveruninstall
+  #endif
+; Last: this file says that the model is complete.
+Source: "{#Models}\*.ok"; DestDir: "{localappdata}\SpeechPad\models"; Flags: ignoreversion uninsneveruninstall
+#endif
 
 [Icons]
 Name: "{autoprograms}\SpeechPad"; Filename: "{app}\SpeechPad.exe"; AppUserModelID: "SpeechPad"
@@ -61,6 +88,17 @@ Type: files; Name: "{app}\update.journal"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+#if Edition == "NVIDIA"
+function InitializeSetup: Boolean;
+begin
+  // The driver of the card brings this file. Without a card the model inside is useless.
+  Result := FileExists(ExpandConstant('{sys}\nvml.dll')) or (SuppressibleMsgBox(
+    'На этом компьютере не найдена видеокарта NVIDIA или её драйвер. Без них эта версия не распознаёт речь.' + #13#10#13#10 +
+    'Для такого компьютера подходит установщик «offline-CPU». Всё равно продолжить?',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES);
+end;
+
+#endif
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if Step = usUninstall then
