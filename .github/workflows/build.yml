@@ -1,0 +1,127 @@
+name: build
+on:
+  push:
+    branches: ["claude/**", main]
+    paths-ignore: ["**.md", ".github/workflows/probe.yml", ".github/workflows/models.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: "1"
+  GH_TOKEN: ${{ github.token }}
+  SUBJECT: ${{ github.event.head_commit.message }}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"  # Pinned, like the packages: updates stay small.
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install dependencies
+        run: |
+          python scripts/requirements.py > requirements.txt
+          pip install -q -r requirements.txt pyinstaller==6.22.3 pytest ruff pywinauto pillow
+          python scripts/fetch_assets.py
+      - name: Check the code
+        run: |
+          ruff check speechpad scripts tests
+          if ($LASTEXITCODE) { exit 1 }
+          pytest -q
+      - name: Build
+        run: |
+          pyinstaller -y --log-level WARN packaging/speechpad.spec
+          if ($LASTEXITCODE) { exit 1 }
+          $v = python -c "import speechpad; print(speechpad.VERSION)"
+          "VERSION=$v" >> $env:GITHUB_ENV
+          if ($env:SUBJECT -like "Release v*" -and $env:SUBJECT -notlike "Release v$v*") { throw "Commit and version differ" }
+          "Libraries of the C++ runtime:"; Get-ChildItem -Recurse dist/SpeechPad -Include msvcp140*.dll,vcruntime140*.dll | % FullName
+          "Largest files:"; Get-ChildItem -Recurse dist/SpeechPad -File | Sort-Object Length -Descending | Select-Object -First 25 | % { "{0,8:N1} MiB  {1}" -f ($_.Length/1MB), $_.FullName.Substring($PWD.Path.Length) }
+      - name: Manifest for updates
+        run: |
+          gh release download --pattern manifest.json --output previous.json 2>$null
+          python scripts/make_manifest.py dist/SpeechPad out/files "https://github.com/$env:GITHUB_REPOSITORY/releases/download/update-files" previous.json
+      - name: Setup
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" packaging/setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem out/*.exe | % { "{0}  {1:N1} MiB" -f $_.Name, ($_.Length/1MB) }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeechPad-setup
+          path: out/SpeechPad-*-setup.exe
+          retention-days: 30
+      - name: Install
+        run: |
+          $p = Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /LOG=$env:TEMP\setup.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$env:TEMP\setup.log" -Tail 40; exit 1 }
+          $exe = "$env:LOCALAPPDATA\Programs\SpeechPad\SpeechPad.exe"
+          "EXE=$exe" >> $env:GITHUB_ENV
+          Test-Path $exe
+      - name: Test the first start and the download of the model
+        run: python scripts/windows_test.py $env:EXE first-start
+      - name: Test dictation without internet
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
+          python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
+          $env:TEST_WAV = "$PWD\mic.wav"
+          python scripts/windows_test.py $env:EXE dictation
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          exit $code
+      - name: Test the repair after a power failure
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE power-failure
+      - name: Test the delta update
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          Copy-Item out/files/manifest.json now.json
+          (Get-Content speechpad/__init__.py -Raw) -replace 'VERSION = ".*"', 'VERSION = "99.0.0"' | Set-Content speechpad/__init__.py
+          python -c "import json; p='speechpad/changelog.json'; d=json.load(open(p,encoding='utf-8')); json.dump({'99.0.0':['Проверка обновления'],**d},open(p,'w',encoding='utf-8'),ensure_ascii=False)"
+          pyinstaller -y --log-level ERROR --distpath dist99 packaging/speechpad.spec
+          python scripts/make_manifest.py dist99/SpeechPad web http://127.0.0.1:8765 now.json
+          $server = Start-Process python "-m http.server 8765 --bind 127.0.0.1 --directory web" -PassThru -WindowStyle Hidden
+          $env:TEST_MANIFEST = "http://127.0.0.1:8765/manifest.json"; $env:TEST_VERSION = "99.0.0"
+          python scripts/windows_test.py $env:EXE update
+          $code = $LASTEXITCODE
+          Stop-Process $server
+          git checkout speechpad
+          exit $code
+      - name: Uninstall
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          if (Test-Path "$env:LOCALAPPDATA\Programs\SpeechPad") { Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\SpeechPad"; throw "The program was not removed completely" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\SpeechPad\models\base.ok")) { throw "The silent uninstall deleted the model" }
+          "PASS  the program is removed, the model is kept"
+          # A folder that also holds files of the user must keep them.
+          $shared = "$env:TEMP\shared folder"; New-Item -ItemType Directory $shared | Out-Null; "mine" > "$shared\my document.txt"
+          Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /DIR=`"$shared`"" -Wait
+          if (-not (Test-Path "$shared\SpeechPad.exe")) { throw "Not installed into the chosen folder" }
+          Start-Process "$shared\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          $left = (Get-ChildItem -Recurse -File $shared).Name
+          if ("$left" -ne "my document.txt") { throw "Left in the shared folder: $left" }
+          "PASS  files of the user survive the uninstall"
+      - name: Publish
+        if: startsWith(github.event.head_commit.message, 'Release v')  # Only when every step above passed.
+        run: |
+          $ErrorActionPreference = "Continue"
+          gh release view update-files *> $null
+          if ($LASTEXITCODE) { gh release create update-files --prerelease --target $env:GITHUB_SHA --title "Файлы обновлений" --notes "Служебные файлы. Программа сама скачивает отсюда изменённые части. Для установки нужен SpeechPad-setup.exe из последней версии." }
+          $files = Get-ChildItem out/files/*.xz | % FullName
+          for ($i = 0; $i -lt $files.Count; $i += 20) { gh release upload update-files --clobber @($files[$i..([Math]::Min($i + 19, $files.Count - 1))]); if ($LASTEXITCODE) { exit 1 } }
+          python scripts/release_notes.py > notes.md
+          gh release create "v$env:VERSION" --target $env:GITHUB_SHA --title "SpeechPad $env:VERSION" --notes-file notes.md --latest (Get-Item out/SpeechPad-*-setup.exe) out/files/manifest.json
+          exit $LASTEXITCODE

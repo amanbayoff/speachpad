@@ -1,0 +1,110 @@
+"""History of dictations and word statistics in SQLite."""
+
+import logging
+import sqlite3
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from speechpad.paths import data_dir
+
+log = logging.getLogger(__name__)
+
+
+class History:
+    """Texts with their audio files. Statistics are kept apart, so clean-up does not change them."""
+
+    def __init__(self, folder: Path | None = None):
+        folder = folder or data_dir()
+        self.audio_dir = folder / "audio"
+        self.audio_dir.mkdir(exist_ok=True)
+        path = folder / "history.db"
+        try:
+            self._open(path)
+        except sqlite3.DatabaseError as error:
+            if isinstance(error, sqlite3.OperationalError):  # Locked or unreadable, but not damaged.
+                raise
+            log.error("The history is damaged and starts anew, the old file is kept: %s", error)
+            self._db.close()
+            for end in ("-wal", "-shm"):
+                path.with_name(path.name + end).unlink(missing_ok=True)
+            path.replace(folder / "history.damaged.db")
+            self._open(path)
+
+    def _open(self, path: Path) -> None:
+        self._db = sqlite3.connect(path, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA secure_delete=ON")  # Deleted texts are overwritten, not only unlinked.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS history"
+            "(id INTEGER PRIMARY KEY, at TEXT NOT NULL, lang TEXT NOT NULL, text TEXT NOT NULL, audio TEXT, low TEXT)"
+        )
+        self._db.execute("CREATE INDEX IF NOT EXISTS history_at ON history(at)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS stats(day TEXT PRIMARY KEY, words INTEGER NOT NULL)")
+
+    def new_audio_path(self) -> Path:
+        """Return a free path for the next recording."""
+        return self.audio_dir / f"{datetime.now():%Y%m%d-%H%M%S-%f}.ogg"
+
+    def add(self, text: str, lang: str, words: int, audio: Path | None) -> int:
+        """Save one dictation and count its words."""
+        now = datetime.now()
+        self._db.execute(
+            "INSERT INTO stats VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET words = words + excluded.words",
+            (now.date().isoformat(), words),
+        )
+        # SQLite lowers only ASCII, so the search column is prepared here.
+        row = (now.isoformat(timespec="seconds"), lang, text, audio.name if audio else None, text.lower())
+        return self._db.execute("INSERT INTO history(at, lang, text, audio, low) VALUES(?,?,?,?,?)", row).lastrowid
+
+    def search(self, query: str = "", since: date | None = None, limit: int = 100) -> list[sqlite3.Row]:
+        """Return the newest matching rows."""
+        pattern = "%" + query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        return self._db.execute(
+            "SELECT * FROM history WHERE low LIKE ? ESCAPE '\\' AND at >= ? ORDER BY id DESC LIMIT ?",
+            (pattern, since.isoformat() if since else "", limit),
+        ).fetchall()
+
+    def audio_path(self, row: sqlite3.Row) -> Path | None:
+        """Return the recording of a row if it still exists."""
+        path = self.audio_dir / row["audio"] if row["audio"] else None
+        return path if path and path.exists() else None
+
+    def delete(self, row_id: int) -> None:
+        """Delete one row and its recording."""
+        row = self._db.execute("SELECT * FROM history WHERE id = ?", (row_id,)).fetchone()
+        if row:
+            if path := self.audio_path(row):
+                path.unlink(missing_ok=True)
+            self._db.execute("DELETE FROM history WHERE id = ?", (row_id,))
+
+    def clean_up(self, audio_days: int, text_days: int) -> None:
+        """Delete what is older than the chosen number of days; 0 keeps everything."""
+        now = datetime.now()
+        for days, whole in ((audio_days, False), (text_days, True)):
+            if not days:
+                continue
+            limit = (now - timedelta(days=days)).isoformat()
+            rows = self._db.execute("SELECT * FROM history WHERE at < ?", (limit,)).fetchall()
+            for row in rows:
+                if path := self.audio_path(row):
+                    path.unlink(missing_ok=True)
+            if whole:
+                self._db.execute("DELETE FROM history WHERE at < ?", (limit,))
+            else:
+                self._db.execute("UPDATE history SET audio = NULL WHERE at < ?", (limit,))
+
+    def words_by_day(self, days: int) -> list[tuple[date, int]]:
+        """Return the word count for each of the last `days` days, oldest first."""
+        counts = {r["day"]: r["words"] for r in self._db.execute("SELECT * FROM stats")}
+        first = date.today() - timedelta(days=days - 1)
+        every = [first + timedelta(days=i) for i in range(days)]
+        return [(day, counts.get(day.isoformat(), 0)) for day in every]
+
+    def total_words(self) -> int:
+        """Return all words ever dictated."""
+        return self._db.execute("SELECT COALESCE(SUM(words), 0) FROM stats").fetchone()[0]
+
+    def close(self) -> None:
+        """Close the database."""
+        self._db.close()

@@ -1,0 +1,181 @@
+"""Microphone recording into RAM (16 kHz mono int16), playback and short signals."""
+
+import logging
+import os
+import sys
+import threading
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from speechpad.paths import data_dir
+
+log = logging.getLogger(__name__)
+RATE = 16_000
+
+
+class MicrophoneError(RuntimeError):
+    """The microphone cannot be opened."""
+
+
+def _sounddevice():
+    import sounddevice
+
+    return sounddevice
+
+
+def microphones(refresh: bool = False) -> list[str]:
+    """Return the names of the input devices."""
+    if os.environ.get("SPEECHPAD_FAKE_MIC"):
+        return ["Test microphone"]
+    try:
+        sd = _sounddevice()
+        if refresh:  # PortAudio sees new devices only after a restart.
+            sd._terminate()
+            sd._initialize()
+        return list(dict.fromkeys(d["name"] for d in sd.query_devices() if _usable(sd, d)))
+    except Exception:
+        log.exception("Cannot list microphones")
+        return []
+
+
+def _usable(sd, device) -> bool:
+    if device["max_input_channels"] < 1:
+        return False
+    # Windows lists every device once per sound system; WASAPI has the full names.
+    return sys.platform != "win32" or sd.query_hostapis(device["hostapi"])["name"] == "Windows WASAPI"
+
+
+def _find(sd, name: str) -> int | None:
+    if name:
+        for index, device in enumerate(sd.query_devices()):
+            if device["name"] == name and _usable(sd, device):
+                return index
+        log.warning("Microphone %s is missing, using the default one", name)
+    for api in sd.query_hostapis():
+        if api["name"] == "Windows WASAPI" and api["default_input_device"] >= 0:
+            return api["default_input_device"]
+    return None
+
+
+class Recorder:
+    """Records until stopped. The device is open only while recording."""
+
+    def __init__(self):
+        self._stream = None
+        self._blocks: list[np.ndarray] = []
+        self._failed = threading.Event()
+        self.level = 0.0
+
+    @property
+    def active(self) -> bool:
+        """Whether a recording is running."""
+        return self._stream is not None
+
+    @property
+    def lost(self) -> bool:
+        """Whether the device disappeared during the recording."""
+        return self._failed.is_set()
+
+    @property
+    def seconds(self) -> float:
+        """Length of the current recording."""
+        return sum(map(len, self._blocks)) / RATE
+
+    def start(self, name: str = "") -> None:
+        """Open the microphone. Raises `MicrophoneError`."""
+        self._blocks, self.level = [], 0.0
+        self._failed.clear()
+        if fake := os.environ.get("SPEECHPAD_FAKE_MIC"):
+            self._stream = _FakeStream(fake, self._add)
+            return
+        try:
+            sd = _sounddevice()
+            extra = sd.WasapiSettings(auto_convert=True) if sys.platform == "win32" else None
+            self._stream = sd.InputStream(
+                RATE,
+                blocksize=RATE // 20,
+                device=_find(sd, name),
+                channels=1,
+                dtype="int16",
+                extra_settings=extra,
+                callback=lambda data, *_: self._add(data[:, 0].copy()),
+                finished_callback=self._failed.set,
+            )
+            self._stream.start()
+        except Exception as error:
+            self._stream = None
+            log.exception("Microphone failed")
+            raise MicrophoneError("Микрофон недоступен. Проверьте подключение и доступ в Windows.") from error
+
+    def _add(self, block: np.ndarray) -> None:
+        self._blocks.append(block)
+        loudness = float(np.sqrt(np.mean(np.square(block.astype(np.float32) / 32768))) + 1e-7)
+        self.level = min(1.0, max(0.0, (20 * np.log10(loudness) + 60) / 50))
+
+    def stop(self) -> np.ndarray:
+        """Close the microphone and return the samples."""
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                log.exception("Microphone did not close cleanly")
+        blocks, self._blocks, self.level = self._blocks, [], 0.0
+        return np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.int16)
+
+
+class _FakeStream:
+    """Plays a WAV file as if it came from a microphone. Used by the automatic tests."""
+
+    def __init__(self, path: str, add):
+        with wave.open(path) as file:
+            add(np.frombuffer(file.readframes(file.getnframes()), dtype=np.int16))
+
+    def stop(self) -> None:
+        """Nothing to stop."""
+
+    close = stop
+
+
+def _tone(path: Path, notes: list[int]) -> None:
+    parts = []
+    for note in notes:
+        t = np.arange(int(0.07 * 44100)) / 44100
+        fade = np.minimum(1, np.minimum(t, t[::-1]) / 0.012)
+        parts.append(np.sin(2 * np.pi * note * t) * fade * 0.22)
+    with wave.open(str(path), "wb") as file:
+        file.setparams((1, 2, 44100, 0, "NONE", ""))
+        file.writeframes((np.concatenate(parts) * 32767).astype(np.int16).tobytes())
+
+
+def signal(kind: str) -> None:
+    """Play the short `start` or `stop` signal without waiting for it."""
+    if sys.platform != "win32":
+        return
+    import winsound
+
+    path = data_dir() / f"{kind}.wav"
+    try:
+        if not path.exists():
+            _tone(path, {"start": [660, 880], "stop": [880, 660]}[kind])
+        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        log.exception("Signal was not played")
+
+
+def play(path: Path) -> None:
+    """Play a recording from the history; a second call stops the first."""
+    from speechpad.engine.media import decode
+
+    sd = _sounddevice()
+    sd.stop()
+    sd.play(np.concatenate(list(decode(str(path)))), RATE)
+
+
+def stop_playing() -> None:
+    """Stop the playback."""
+    if "sounddevice" in sys.modules:
+        _sounddevice().stop()

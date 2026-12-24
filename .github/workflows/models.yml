@@ -1,0 +1,41 @@
+# Copies the model files to a prerelease of this repository, so the program has a second source for them.
+name: models
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/models.yml"]
+permissions:
+  contents: write
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: models-v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download and verify
+        run: |
+          pip install -q pyside6-essentials
+          python - <<'EOF'
+          import hashlib, pathlib, urllib.request
+          from speechpad import packs
+          out = pathlib.Path("out"); out.mkdir()
+          for item in (*packs.BASE.items, *packs.GPU.items):
+              if item.members:
+                  continue
+              digest = hashlib.sha256()
+              with urllib.request.urlopen(item.urls[-1]) as answer, open(out / item.name, "wb") as file:
+                  while block := answer.read(1 << 20):
+                      digest.update(block); file.write(block)
+              assert digest.hexdigest() == item.sha256, item.name
+              print("OK", item.name)
+          EOF
+      - name: Publish
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" --title "Файлы модели" --notes "Служебные файлы: программа скачивает их сама. Модель: ai-sage/GigaAM-Multilingual-v2 (MIT), версия ONNX: istupakov/gigaam-multilingual-v2-onnx (MIT)."
+          gh release upload "$TAG" --clobber out/*
