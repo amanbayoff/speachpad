@@ -2,7 +2,6 @@ name: build
 on:
   push:
     branches: ["claude/**", main]
-    tags: ["v*"]
     paths-ignore: ["**.md", ".github/workflows/probe.yml", ".github/workflows/models.yml"]
 permissions:
   contents: write
@@ -12,6 +11,7 @@ concurrency:
 env:
   PYTHONUTF8: "1"
   GH_TOKEN: ${{ github.token }}
+  SUBJECT: ${{ github.event.head_commit.message }}
 jobs:
   windows:
     runs-on: windows-2025
@@ -42,7 +42,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           $v = python -c "import speechpad; print(speechpad.VERSION)"
           "VERSION=$v" >> $env:GITHUB_ENV
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag and version differ" }
+          if ($env:SUBJECT -like "Release v*" -and $env:SUBJECT -notlike "Release v$v*") { throw "Commit and version differ" }
           "Libraries of the C++ runtime:"; Get-ChildItem -Recurse dist/SpeechPad -Include msvcp140*.dll,vcruntime140*.dll | % FullName
           "Largest files:"; Get-ChildItem -Recurse dist/SpeechPad -File | Sort-Object Length -Descending | Select-Object -First 25 | % { "{0,8:N1} MiB  {1}" -f ($_.Length/1MB), $_.FullName.Substring($PWD.Path.Length) }
       - name: Manifest for updates
@@ -115,7 +115,7 @@ jobs:
           if ("$left" -ne "my document.txt") { throw "Left in the shared folder: $left" }
           "PASS  files of the user survive the uninstall"
       - name: Publish
-        if: github.ref_type == 'tag'
+        if: startsWith(github.event.head_commit.message, 'Release v')  # Only when every step above passed.
         run: |
           $ErrorActionPreference = "Continue"
           gh release view update-files *> $null
@@ -123,5 +123,5 @@ jobs:
           $files = Get-ChildItem out/files/*.xz | % FullName
           for ($i = 0; $i -lt $files.Count; $i += 20) { gh release upload update-files --clobber @($files[$i..([Math]::Min($i + 19, $files.Count - 1))]); if ($LASTEXITCODE) { exit 1 } }
           python scripts/release_notes.py > notes.md
-          gh release create $env:GITHUB_REF_NAME --title "SpeechPad $env:VERSION" --notes-file notes.md --latest (Get-Item out/SpeechPad-*-setup.exe) out/files/manifest.json
+          gh release create "v$env:VERSION" --target $env:GITHUB_SHA --title "SpeechPad $env:VERSION" --notes-file notes.md --latest (Get-Item out/SpeechPad-*-setup.exe) out/files/manifest.json
           exit $LASTEXITCODE

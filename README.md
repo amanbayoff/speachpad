@@ -65,6 +65,6 @@ python -m speechpad
 pytest
 ```
 
-Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml` va `speechpad/changelog.json`ni yangilang, `v…` tegini qo'ying.
+Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml` va `speechpad/changelog.json`ni yangilang va `Release v1.2.3` deb boshlanadigan commit yuboring: hamma sinov o'tsa, reliz va teg o'zi chiqadi.
 
 Foydalanilgan: [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) (MIT), uning [ONNX versiyasi](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx) (MIT), onnx-asr (MIT), Silero VAD (MIT), ONNX Runtime (MIT), Qt/PySide6 (LGPL), FFmpeg/PyAV (LGPL/BSD). Sinov audiolari: Google FLEURS (CC BY 4.0).
