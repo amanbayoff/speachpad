@@ -225,6 +225,12 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
         assert area.height() * 0.75 < panel.geometry().center().y() < area.bottom()
     assert not ui.floating.geometry().intersects(ui.toast.geometry())
     app.cancel_recording()
+    ui.toast.show_text("Длинное сообщение, которое занимает почти всю ширину панели")
+    app.toggle()  # The message was there first.
+    assert not ui.floating.geometry().intersects(ui.toast.geometry())
+    app.cancel_recording()
+    ui.toast.show_text("Коротко")
+    assert ui.toast.width() < ui.toast.text.width() + 80
     app.engine.model_ready = False
     wizard = Wizard(app, ui.window)
     assert not wizard.next.isEnabled()

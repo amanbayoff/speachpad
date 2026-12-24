@@ -353,6 +353,7 @@ class Toast(Overlay):
     def __init__(self, floating: QWidget):
         super().__init__("SpeechPad: сообщение")
         self._floating = floating
+        self._raised = False
         self._action = None
         self.mark = label("●")
         self.text = label("", wrap=True)
@@ -371,13 +372,23 @@ class Toast(Overlay):
         self.text.ensurePolished()
         width = min(420, max(self.text.fontMetrics().horizontalAdvance(part) for part in text.split("\n")) + 4)
         self.text.setFixedSize(width, self.text.heightForWidth(width))
-        self.adjustSize()
-        # The indicator may be there already, unless the person moved it away.
-        busy = self._floating.isVisible() and not self._floating.moved
-        self.place(self._floating.height() + 10 if busy else 0)
+        self.line.activate()  # Else the panel keeps the width of the message before.
+        self.layout().activate()
+        self.resize(self.layout().sizeHint())
+        self._settle()
         self.show()
         self.raise_()
         self.timer.start(4000 if kind == "info" and not action else 8000)
+
+    def _settle(self) -> None:
+        # The indicator has the same place, unless the person moved it away.
+        self._raised = self._floating.isVisible() and not self._floating.moved
+        self.place(self._floating.height() + 10 if self._raised else 0)
+
+    def make_room(self) -> None:
+        """Move up when a recording starts while the message is still there."""
+        if self.isVisible() and not self._raised and self._floating.isVisible():
+            self._settle()
 
     def mousePressEvent(self, _event) -> None:  # noqa: N802
         """Close, and do what the message offers."""
@@ -516,6 +527,7 @@ class Interface:
         self.tray.activated.connect(self._tray_click)
         self.tray.show()
         app.notice.connect(self.toast.show_text)
+        app.status_changed.connect(self.toast.make_room)  # After the indicator has followed it.
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
         app.updater.found.connect(self._update_found)

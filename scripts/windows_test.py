@@ -461,7 +461,7 @@ def autostart() -> None:
     click(main, "Запускать вместе с Windows", "CheckBox")  # Stays on: the uninstaller must remove it.
     wait(command, 5)
     stop_all()
-    subprocess.Popen(command())
+    subprocess.Popen(command(), env={**os.environ, "SPEECHPAD_FAKE_MIC": os.environ["TEST_WAV"]})
     time.sleep(8)
     shown = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
     running = any(p.name() == EXE.name for p in psutil.process_iter())
