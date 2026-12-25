@@ -14,7 +14,13 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 ## Qoidalar
 
-- Foydalanuvchi tilida (o'zbekcha), qisqa javob ber, avval natijani ayt. Katta ishdan oldin 3 qatorli reja berib, rozilik ol. Muhim narsa noaniq bo'lsa, tavsiya qilingan variantli bitta qisqa savol ber.
+- Foydalanuvchi tilida (o'zbekcha), qisqa javob ber, avval natijani ayt.
+- Token tejash (foydalanuvchi bilan kelishilgan):
+  - Katta ish (yangi funksiya, dizayn, yangi kutubxona) oldidan 3 qatorli reja berib, rozilik ol. Xato tuzatish va kichik ishni so'ramay qil, commit va push ham.
+  - Kichik noaniqlikni o'zing hal qil va hisobotda ayt. Faqat muhim qaror uchun tavsiya variantli bitta qisqa savol ber.
+  - Hisobot: natija, sababi 1-2 gap, nimani sinash kerak.
+  - Ekran suratlaridan faqat o'zgargan oynaning 1-2 tasini och.
+  - Web qidiruv faqat ishonching komil bo'lmasa, qisqa. Subagent ishlatma.
 - Sinalmagan narsani "ishlaydi" dema. Nima sinalgan va nima sinalmaganini ajratib yoz.
 - Xato chiqsa: oxirgi ishlagan commit bilan solishtir, sababini aniqla, keyin tuzat. 3 urinishda tuzalmasa, to'xtab ayt. Tarixni o'chirma, kerak bo'lsa `git revert`.
 - Model, katta fayllar, token, parol va foydalanuvchining ovoz yozuvlari git'ga qo'shilmaydi. Repo ochiq: shaxsiy ma'lumot yozma.
