@@ -44,20 +44,33 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 ## Mahalliy sinov (Linux)
 
+Muhitning setup script'i kutubxonalarni `/opt/speechpad-venv` ga o'rnatadi: qayta o'rnatma. Papka yo'q bo'lsagina:
+
 ```bash
 apt-get install -y libegl1 libgl1 libportaudio2 ffmpeg
-python3.12 -m venv /tmp/v && /tmp/v/bin/pip install -q $(/tmp/v/bin/python -c "import tomllib;print(*[d.split(';')[0] for d in tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'] if 'win32\'' not in d or '!=' in d])") pytest ruff
-/tmp/v/bin/python scripts/fetch_assets.py
-export QT_QPA_PLATFORM=offscreen PYTHONPATH=.
-/tmp/v/bin/ruff check . && /tmp/v/bin/ruff format --check . && /tmp/v/bin/python -m pytest -q
-# Butun dasturni soxta mikrofon bilan yurgizib, rasmlarini saqlash (model ≈0,8 GB):
-export SPEECHPAD_MODELS=/tmp/models SPEECHPAD_DATA=/tmp/data; mkdir -p /tmp/data
-/tmp/v/bin/python -c "from speechpad import packs; packs.install(packs.BASE)"
-ffmpeg -v error -y -i tests/uzbek.ogg -ar 16000 -ac 1 /tmp/mic.wav
-SPEECHPAD_FAKE_MIC=/tmp/mic.wav /tmp/v/bin/python scripts/screens.py /tmp/shots speechpad/assets/sample.ogg
+python3.12 -m venv /opt/speechpad-venv && /opt/speechpad-venv/bin/pip install -q $(python3.12 -c "import tomllib;print(*[d.split(';')[0] for d in tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'] if 'win32\'' not in d or '!=' in d])") pytest ruff
+/opt/speechpad-venv/bin/python scripts/fetch_assets.py
 ```
 
-Windows natijasi: `gh api repos/amanbayoff/speachpad/actions/jobs/<id>/logs`. `PASS`/`FAIL` qatorlariga qara; `PICTURE <nom> <base64>` qatorlari ekran suratlari (JPEG), interfeys o'zgarsa ularni ochib ko'r.
+Sinov:
+
+```bash
+export QT_QPA_PLATFORM=offscreen PYTHONPATH=.
+/opt/speechpad-venv/bin/ruff check . && /opt/speechpad-venv/bin/ruff format --check . && /opt/speechpad-venv/bin/python -m pytest -q
+# Butun dasturni soxta mikrofon bilan yurgizib, rasmlarini saqlash (model ≈0,8 GB):
+export SPEECHPAD_MODELS=/tmp/models SPEECHPAD_DATA=/tmp/data; mkdir -p /tmp/data
+/opt/speechpad-venv/bin/python -c "from speechpad import packs; packs.install(packs.BASE)"
+ffmpeg -v error -y -i tests/uzbek.ogg -ar 16000 -ac 1 /tmp/mic.wav
+SPEECHPAD_FAKE_MIC=/tmp/mic.wav /opt/speechpad-venv/bin/python scripts/screens.py /tmp/shots speechpad/assets/sample.ogg
+```
+
+Windows natijasi (logni to'liq o'qima, `PICTURE` qatorlari juda katta):
+
+```bash
+gh api repos/amanbayoff/speachpad/actions/jobs/<id>/logs | grep -v 'PICTURE ' | grep -E 'PASS|FAIL|##\[error\]|Error|Traceback'
+```
+
+Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlari (JPEG): faqat interfeys o'zgarganda, kerakli suratni faylga chiqarib ko'r.
 
 ## Tuzoqlar (bir marta vaqt ketgan)
 
