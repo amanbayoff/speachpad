@@ -14,6 +14,7 @@ import pytest
 from speechpad import net, updater
 from speechpad.config import DEFAULTS, Settings
 from speechpad.text.commands import DEFAULT_COMMANDS, apply_commands
+from speechpad.text.snippets import find
 
 LANGUAGES = ["uz", "ru", "kk"]
 
@@ -71,6 +72,11 @@ def test_hostile_settings_file(tmp_path, content):
         {"languages": ["uz"] * 50},
         {"device": [1]},
         {"dictionary": [{}] * 3000},
+        {"snippets": [{"phrase": "a"}]},
+        {"snippets": [{"phrase": "a", "text": 1}]},
+        {"snippets": [{"phrase": "a", "text": "b" * 5001}]},
+        {"snippets": [{"phrase": "a" * 101, "text": "b"}]},
+        {"snippets": [{"phrase": "a", "text": "b"}] * 201},
     ],
 )
 def test_hostile_settings_values(tmp_path, bad):
@@ -92,6 +98,27 @@ def test_long_text_is_not_slow(text):
     began = time.monotonic()
     apply_commands(text, DEFAULT_COMMANDS, LANGUAGES, True)
     assert time.monotonic() - began < 3
+
+
+def test_control_characters_of_an_imported_snippet_are_dropped():
+    # A zero cut the text in the Windows clipboard, and then the clipboard of the person was not given back.
+    rows = [{"phrase": "a", "text": "one\0two\x1b[2J\x08\r\nthree\tfour\ud800"}]
+    assert find("A.", rows) == "onetwo[2J\nthree\tfour"
+    assert find("a", [{"phrase": "a", "text": "\0"}]) is None
+
+
+def test_full_list_of_snippets_fits_into_the_settings_file(tmp_path):
+    settings = Settings(tmp_path / "settings.json")
+    settings.change(snippets=[{"phrase": f"{i}" + "ғ" * 90, "text": "ғ" * 5000} for i in range(200)])
+    assert len(Settings(settings.path)["snippets"]) == 200
+
+
+def test_snippets_are_not_slow():
+    rows = [{"phrase": f"{i} " + "a'" * 48, "text": "b"} for i in range(200)]
+    began = time.monotonic()
+    find("манзил " * 20_000, rows)
+    find("манзил'" * 28, rows)
+    assert time.monotonic() - began < 1
 
 
 def _entry(data, url, **changes):

@@ -96,6 +96,19 @@ class Recorder:
         """Length of the current recording."""
         return sum(map(len, self._blocks)) / RATE
 
+    def tail(self, begin: int, limit: int) -> tuple[np.ndarray, int]:
+        """Return what was recorded since the sample `begin`, `limit` samples at most, and where that starts."""
+        blocks = self._blocks[:]  # The sound card adds more from its own thread.
+        total = sum(map(len, blocks))
+        first = max(begin, total - limit)
+        wanted, found, count = total - first, 0, 0
+        while found < wanted:
+            count += 1
+            found += len(blocks[-count])
+        if wanted <= 0:
+            return np.zeros(0, dtype=np.int16), first
+        return np.concatenate(blocks[-count:])[-wanted:], first
+
     def start(self, name: str = "") -> None:
         """Open the microphone. Raises `MicrophoneError`."""
         self._blocks, self.level = [], 0.0

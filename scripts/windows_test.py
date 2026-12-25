@@ -419,7 +419,17 @@ def modes() -> None:
     main.close()
     target.focus()
     press("ctrl", "alt", "space")
-    target.until(lambda: False, 6)
+    shown = lambda: any(  # noqa: E731
+        "internet" in (t.window_text() or "").lower()
+        for w in Desktop(backend="win32").windows(visible_only=True)
+        if w.window_text() == "SpeechPad: запись"
+        for t in Desktop(backend="uia").window(handle=w.handle).descendants(control_type="Text")
+    )
+    began = time.monotonic()
+    seen = wait(shown, 25, 0.2)
+    check("the text is on the screen during the recording", seen is not None, f"{time.monotonic() - began:.1f} s")
+    picture("preview")
+    target.until(lambda: False, 4)
     check("nothing is typed while the key is held", target.text() == first)
     release("space", "alt", "ctrl")
     check("letting go types the text", target.until(lambda: len(target.text()) > len(first)) > 0, repr(target.text()))
@@ -431,7 +441,22 @@ def modes() -> None:
     release("esc", "space", "alt", "ctrl")
     target.until(lambda: False, 5)
     check("Esc cancels a held recording too", target.text() == before, repr(target.text()))
-    settings(hotkey_mode="toggle")
+    stop_all()
+
+    phrase = " ".join(first.split())  # The only sentence of the test microphone becomes the phrase of a snippet.
+    address = "Toshkent sh., Chilonzor tumani, 12-uy\nФрагмент әө"
+    settings(hotkey_mode="toggle", snippets=[{"phrase": phrase, "text": address}])
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    time.sleep(1.5)
+    main.close()
+    target.focus()
+    hotkey()
+    target.until(lambda: False, 0.5)
+    hotkey()
+    target.until(lambda: len(target.text()) > len(before))
+    check("a snippet types the saved text", target.text() == before + address + " ", repr(target.text()))
+    settings(snippets=[])
     target.root.destroy()
     stop_all()
 

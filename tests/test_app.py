@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
 
 from speechpad import app as app_module  # noqa: E402
 from speechpad import packs  # noqa: E402
@@ -31,6 +31,7 @@ class FakeEngine(QObject):
 
     state_changed = Signal(str)
     result = Signal(int, str, float, float)
+    partial = Signal(int, object, float)
     progress = Signal(int, float, float, str)
     file_done = Signal(int, object, float)
     cancelled = Signal(int)
@@ -43,7 +44,7 @@ class FakeEngine(QObject):
         super().__init__()
         self.state, self.device, self.model_ready, self.gpu_only = client.UNLOADED, "cpu", True, False
         self.avoid_gpu, self.busy, self.pid, self.load_seconds = False, False, None, 0.0
-        self.requests, self.loads = [], 0
+        self.requests, self.loads, self.previews = [], 0, 0
 
     def load(self):
         self.loads += 1
@@ -57,6 +58,10 @@ class FakeEngine(QObject):
         return len(self.requests)
 
     transcribe = dictate
+
+    def preview(self, *_):
+        self.previews += 1
+        return 1000 + self.previews
 
 
 @pytest.fixture
@@ -215,6 +220,8 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
     ui.window.show()
     for key in KEYS:
         ui.window.open(key)
+        body = ui.window.page(key).findChild(QScrollArea)
+        assert body.widget().minimumSizeHint().width() <= body.viewport().width(), key  # Nothing is cut off.
         assert ui.window.children_box.isVisible() == (key not in ("home", "history", "files", "converter", "stats"))
     area = qt.primaryScreen().availableGeometry()
     app.toggle()

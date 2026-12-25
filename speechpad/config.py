@@ -9,6 +9,7 @@ from pathlib import Path
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
 from speechpad.text.commands import ACTIONS, DEFAULT_COMMANDS
+from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ DEFAULTS = {
     "escape_cancels": True,
     "output": "e2e",
     "indicator": True,
+    "preview": True,
     "sound": True,
     "close_to_tray": True,
     "theme": "system",
@@ -38,6 +40,7 @@ DEFAULTS = {
     "command_languages": ["uz", "ru", "kk"],
     "commands": DEFAULT_COMMANDS,
     "dictionary": [],
+    "snippets": [],
     "wizard_done": False,
     "check_updates": True,
     "last_update_check": "",
@@ -78,6 +81,14 @@ def _valid(key: str, value) -> bool:
         return value in LANGUAGES
     if key == "ram_percent":
         return 50 <= value <= 98
+    if key == "snippets":  # The limits keep the file far below MAX_FILE.
+        return len(value) <= MAX_SNIPPETS and all(
+            isinstance(r, dict)
+            and all(
+                isinstance(r.get(f), str) and len(r[f]) <= n for f, n in (("phrase", MAX_PHRASE), ("text", MAX_TEXT))
+            )
+            for r in value
+        )
     fields = {"commands": ("phrase", "action", "lang"), "dictionary": ("heard", "write")}.get(key)
     if fields:
         rows_ok = all(isinstance(r, dict) and all(isinstance(r.get(f), str) for f in fields) for r in value)

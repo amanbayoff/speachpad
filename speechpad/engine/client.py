@@ -22,6 +22,7 @@ class Engine(QObject):
 
     state_changed = Signal(str)
     result = Signal(int, str, float, float)
+    partial = Signal(int, object, float)
     progress = Signal(int, float, float, str)
     file_done = Signal(int, object, float)
     cancelled = Signal(int)
@@ -160,6 +161,17 @@ class Engine(QObject):
         """Recognise int16 mono 16 kHz audio."""
         return self._submit("dictate", samples, language, e2e, audio_path)
 
+    def preview(self, samples: bytes, language: str, e2e: bool) -> int:
+        """Recognise a part of a running recording, only if the engine is free. Returns 0 if it is not.
+
+        Such a request is not a job: nobody waits for it and it is not repeated after a crash.
+        """
+        if self.state != READY or self._jobs:
+            return 0
+        job = next(self._ids)
+        self._outbox.put(("preview", job, samples, language, e2e))
+        return job
+
     def transcribe(self, path: str, language: str, e2e: bool) -> int:
         """Recognise an audio or video file."""
         return self._submit("file", path, language, e2e)
@@ -183,8 +195,8 @@ class Engine(QObject):
             self._set_state(READY)
         elif kind in ("gpu_failed", "gone", "fatal"):
             self._restart(kind, data[0] if data else "")
-        elif kind == "progress":
-            self.progress.emit(*data)
+        elif kind in ("progress", "partial"):
+            getattr(self, kind).emit(*data)
         else:
             self._jobs.pop(data[0], None)
             self._retried.discard(data[0])

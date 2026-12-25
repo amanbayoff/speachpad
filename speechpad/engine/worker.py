@@ -84,6 +84,17 @@ class Worker:
             except Exception:
                 log.exception("Recording was not saved")
 
+    def _preview(self, job: int, samples: bytes, language: str, e2e: bool) -> None:
+        """Recognise the end of a recording that still goes on. The result of the dictation never uses this."""
+        started = time.perf_counter()
+        audio = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768
+        words = [
+            (w.text, start + w.start, start + w.end)
+            for start, piece in self._segmenter.split([audio])
+            for w in self._recognizer.recognize(piece, language, e2e)
+        ]
+        self._conn.send(("partial", job, words, time.perf_counter() - started))
+
     def _file(self, job: int, path: str, language: str, e2e: bool) -> None:
         from speechpad.engine import media
 

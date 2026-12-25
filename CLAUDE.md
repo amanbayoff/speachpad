@@ -42,8 +42,9 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 - `speechpad/app.py`: boshqaruvchi (yozish, natija, xotira, sozlamalar). `speechpad/__main__.py`: ishga tushish, bitta nusxa.
 - `speechpad/engine/`: model alohida jarayonda (`client.py` dastur tomoni, `worker.py` jarayon ichi, `asr.py`, `vad.py`, `gpu.py`, `media.py`). Bu jarayonga Qt oynalari kirmaydi.
-- `speechpad/text/`: ovozli buyruqlar, lotin/kirill. `speechpad/win/`: global tugma, matn qo'yish, Windows bilan birga ishga tushish.
+- `speechpad/text/`: ovozli buyruqlar, fragmentlar (`snippets.py`), lotin/kirill. `speechpad/win/`: global tugma, matn qo'yish, Windows bilan birga ishga tushish.
 - `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `settings_pages.py`, `dialogs.py`, `widgets.py`, `theme.py`). `frame.py`: o'z title bar'imiz (Windows ramkasi ostida qoladi).
+- `preview.py`: gapirayotganda ko'rinadigan matn. Natijaga, tarixga va qo'yishga aloqasi yo'q. O'lchash: `scripts/preview_bench.py <audio>`.
 - `packs.py` (model va GPU paketlari, sha256), `net.py` (yuklash), `updater.py` (delta), `recovery.py` (uzilgan yangilanishni qaytarish), `history.py`, `config.py`.
 - `packaging/`: PyInstaller, Inno Setup. `scripts/windows_test.py`: o'rnatilgan dasturni Windows'da sinaydi.
 - Foydalanuvchi ma'lumoti: `%LOCALAPPDATA%\SpeechPad`. Dastur: `%LOCALAPPDATA%\Programs\SpeechPad`.

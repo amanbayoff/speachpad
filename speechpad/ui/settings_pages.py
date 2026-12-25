@@ -29,9 +29,10 @@ from speechpad.app import megabytes
 from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
-from speechpad.text.commands import ACTIONS
+from speechpad.text import snippets
+from speechpad.text.commands import ACTIONS, whole_command
 from speechpad.ui import theme
-from speechpad.ui.dialogs import EntryDialog, confirm
+from speechpad.ui.dialogs import MULTILINE, EntryDialog, confirm
 from speechpad.ui.frame import Dialog
 from speechpad.ui.widgets import Button, Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row
 from speechpad.win import autostart
@@ -115,13 +116,21 @@ class DictationPage(SettingsPage):
         )
         card = self.group("Подсказки во время записи")
         self.toggle(card, "indicator", "Индикатор записи", "Маленькая панель внизу экрана, её можно перетащить")
+        self.preview = self.toggle(
+            card,
+            "preview",
+            "Текст во время речи",
+            "Серый черновик в индикаторе. Он может меняться; вставляется только итоговый текст после записи",
+        )
         self.toggle(card, "sound", "Звуковой сигнал", "Короткий звук в начале и в конце записи")
         self.body.addStretch(1)
+        self.refresh()
 
     def refresh(self) -> None:
         """Show the settings."""
         super().refresh()
         self.key.show_value(self.app.settings["hotkey"])
+        self.preview.setEnabled(self.app.settings["indicator"])
 
 
 class LanguagesPage(SettingsPage):
@@ -512,7 +521,7 @@ def clear_button(app, parent) -> QPushButton:
 
 
 class CommandsPage(SettingsPage):
-    """Voice commands and the personal dictionary."""
+    """Voice commands, snippets and the personal dictionary."""
 
     def __init__(self, app):
         super().__init__(app, "Команды и словарь")
@@ -529,10 +538,21 @@ class CommandsPage(SettingsPage):
         card.add(row(*self.chips.values(), None, self.add_command))
         self.commands = self._table(["Фраза", "Действие", "Язык"])
         card.add(self.commands)
+        card = self.group("Фрагменты")
+        self.add_snippet = button("＋ Добавить фрагмент", lambda: self._edit("snippets", None))
+        hint = "Скажите только эту фразу, и вставится весь сохранённый текст: адрес, реквизиты, подпись."
+        line = row(label(hint, "muted", wrap=True), self.add_snippet)
+        line.setStretch(0, 1)
+        card.add(line)
+        self.snippets = self._table(["Фраза", "Текст"])
+        self.snippets.setWordWrap(False)
+        card.add(self.snippets)
         card = self.group("Личный словарь")
         add_word = button("＋ Добавить слово", lambda: self._edit("dictionary", None))
         hint = "Слова, которые модель пишет неправильно: имена, названия, термины."
-        card.add(row(label(hint, "muted"), None, add_word))
+        line = row(label(hint, "muted", wrap=True), add_word)
+        line.setStretch(0, 1)
+        card.add(line)
         self.words = self._table(["Как распознаётся", "Правильное написание"])
         card.add(self.words)
         self.body.addStretch(1)
@@ -574,6 +594,9 @@ class CommandsPage(SettingsPage):
         self._fill(self.commands, "commands", shown, 330)
         self.commands.setEnabled(s["commands_enabled"])
         self.add_command.setEnabled(s["commands_enabled"])
+        saved = [(i, (r["phrase"], " ".join(r["text"].split())[:200])) for i, r in enumerate(s["snippets"])]
+        self._fill(self.snippets, "snippets", saved, 260)
+        self.add_snippet.setEnabled(len(saved) < snippets.MAX_SNIPPETS)
         self._fill(
             self.words, "dictionary", [(i, (d["heard"], d["write"])) for i, d in enumerate(s["dictionary"])], 260
         )
@@ -598,6 +621,7 @@ class CommandsPage(SettingsPage):
 
     def _edit(self, key: str, index: int | None) -> None:
         rows = list(self.app.settings[key])
+        hint, check = "", None
         if key == "commands":
             old = rows[index] if index is not None else {"phrase": "", "action": "newline", "lang": "all"}
             fields = [
@@ -605,19 +629,37 @@ class CommandsPage(SettingsPage):
                 ("action", "Действие", old["action"], list(ACTIONS.items())),
                 ("lang", "Язык", old["lang"], [("all", "Все"), *COMMAND_LANGUAGES]),
             ]
+        elif key == "snippets":
+            old = rows[index] if index is not None else {"phrase": "", "text": ""}
+            fields = [("phrase", "Фраза", old["phrase"], None), ("text", "Текст", old["text"], MULTILINE)]
+            hint = "Например, фраза «manzil», а текст — ваш полный адрес. Текст хранится только на этом компьютере."
+            others = [r for i, r in enumerate(rows) if i != index]
+            check = lambda values: self._snippet_problem(values, others)  # noqa: E731
         else:
             old = rows[index] if index is not None else {"heard": "", "write": ""}
             fields = [
                 ("heard", "Как распознаётся", old["heard"], None),
                 ("write", "Правильное написание", old["write"], None),
             ]
-        dialog = EntryDialog(self, "Изменить" if index is not None else "Добавить", fields)
+        dialog = EntryDialog(self, "Изменить" if index is not None else "Добавить", fields, hint, check)
         if dialog.exec():
             if index is None:
                 rows.append(dialog.values())
             else:
                 rows[index] = dialog.values()
             self.app.change(**{key: rows})
+
+    def _snippet_problem(self, values: dict, others: list[dict]) -> str:
+        s, phrase = self.app.settings, snippets.key(values["phrase"])
+        if not phrase:
+            return "Во фразе должны быть буквы или цифры"
+        if len(values["phrase"]) > snippets.MAX_PHRASE or len(values["text"]) > snippets.MAX_TEXT:
+            return f"Слишком длинно: фраза до {snippets.MAX_PHRASE} знаков, текст до {snippets.MAX_TEXT}"
+        if whole_command(phrase, s["commands"], s["command_languages"]):
+            return "Эта фраза уже занята голосовой командой"
+        if any(snippets.same(phrase, snippets.key(r["phrase"])) for r in others):
+            return "Фрагмент с такой фразой уже есть"
+        return ""
 
     def _delete(self, key: str, index: int) -> None:
         rows = list(self.app.settings[key])

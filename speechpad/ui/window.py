@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -353,7 +354,7 @@ class Toast(Overlay):
     def __init__(self, floating: QWidget):
         super().__init__("SpeechPad: сообщение")
         self._floating = floating
-        self._raised = False
+        self._above = 0
         self._action = None
         self.mark = label("●")
         self.text = label("", wrap=True)
@@ -382,12 +383,15 @@ class Toast(Overlay):
 
     def _settle(self) -> None:
         # The indicator has the same place, unless the person moved it away.
-        self._raised = self._floating.isVisible() and not self._floating.moved
-        self.place(self._floating.height() + 10 if self._raised else 0)
+        self._above = self._room()
+        self.place(self._above)
+
+    def _room(self) -> int:
+        return self._floating.height() + 10 if self._floating.isVisible() and not self._floating.moved else 0
 
     def make_room(self) -> None:
-        """Move up when a recording starts while the message is still there."""
-        if self.isVisible() and not self._raised and self._floating.isVisible():
+        """Move up when a recording starts, or its text appears, while the message is still there."""
+        if self.isVisible() and self._above < self._room():
             self._settle()
 
     def mousePressEvent(self, _event) -> None:  # noqa: N802
@@ -398,22 +402,36 @@ class Toast(Overlay):
 
 
 class Floating(Overlay):
-    """The indicator of a recording."""
+    """The indicator of a recording. It grows when there is a text to show while the person speaks."""
+
+    SMALL, LARGE, LINES = (290, 52), 480, 2
 
     def __init__(self, app):
         super().__init__("SpeechPad: запись")
         self.app = app
-        self.setFixedSize(290, 52)
+        self.setFixedSize(*self.SMALL)
         self.line.setContentsMargins(16, 0, 10, 0)
-        self.line.setSpacing(8)
+        self.line.setSpacing(0)
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        self.line.addLayout(column)
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        column.addLayout(controls)
         self.dot, self.text, self.time = label("●"), label("", "cardTitle"), label("", "muted")
         self.stop = self._tool("floatStop", "stop", "Остановить запись", app.stop_recording)
         self.cancel = self._tool("floatCancel", "cancel", "Отменить запись", app.cancel_recording)
         for widget in (self.dot, self.text, self.time):
-            self.line.addWidget(widget)
-        self.line.addStretch(1)
-        self.line.addWidget(self.stop)
-        self.line.addWidget(self.cancel)
+            controls.addWidget(widget)
+        controls.addStretch(1)
+        controls.addWidget(self.stop)
+        controls.addWidget(self.cancel)
+        # The newest words are at the bottom; older lines leave through the upper edge.
+        self.preview = label("", "preview", wrap=True)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        self.preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.preview.hide()
+        column.addWidget(self.preview)
         self._drag: QPoint | None = None
         self.moved = False
         self.paint_icons()
@@ -452,10 +470,30 @@ class Floating(Overlay):
         self.time.setText(f"{seconds // 60:02}:{seconds % 60:02}" if state == "recording" else "")
         self.stop.setVisible(state == "recording")
         self.cancel.setVisible(state == "recording")
+        self._show_preview(self.app.preview)
         if not self.isVisible():
             if not self.moved:
                 self.place()
             self.show()
+
+    def _show_preview(self, text: str) -> None:
+        self.preview.setText(text)
+        if bool(text) == self.preview.isVisibleTo(self):
+            return
+        width, height = self.SMALL
+        if text:
+            self.preview.ensurePolished()
+            lines = self.preview.fontMetrics().lineSpacing() * self.LINES
+            self.preview.setFixedHeight(lines)
+            width, height = self.LARGE, height + lines + 12
+        self.line.setContentsMargins(16, 0, 10, 12 if text else 0)
+        self.preview.setVisible(bool(text))
+        old = self.geometry()
+        self.setFixedSize(width, height)
+        if self.moved:  # Keep the lower edge and the middle where the person has put them.
+            self.move(old.center().x() - width // 2, old.bottom() + 1 - height)
+        elif self.isVisible():
+            self.place()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         """Start dragging."""

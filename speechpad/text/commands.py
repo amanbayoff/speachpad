@@ -50,15 +50,27 @@ def _bounded(pattern: str) -> str:
     return rf"(?<![\w{_APOSTROPHES}])(?:{pattern})(?![\w]|[{_APOSTROPHES}]\w)"
 
 
+def _active(commands: list[dict], languages: list[str]) -> list[dict]:
+    return [c for c in commands if c["phrase"].strip() and (c["lang"] == "all" or c["lang"] in languages)]
+
+
+def whole_command(text: str, commands: list[dict], languages: list[str]) -> str | None:
+    """Return the action when the whole text is the phrase of an enabled command."""
+    bare = text.strip().strip(".,!?…").strip()
+    for command in _active(commands, languages):
+        if re.fullmatch(_pattern(command["phrase"]), bare, re.I):
+            return command["action"]
+    return None
+
+
 def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: bool) -> tuple[str, str | None]:
     """Return the text with inserted signs, and the standalone action if the phrase was one."""
-    active = [c for c in commands if c["phrase"].strip() and (c["lang"] == "all" or c["lang"] in languages)]
-    bare = text.strip().strip(".,!?…").strip()
-    for command in active:
-        if command["action"] in STANDALONE and re.fullmatch(_pattern(command["phrase"]), bare, re.I):
-            return "", command["action"]
-        if command["action"] in INSERT and re.fullmatch(_pattern(command["phrase"]), bare, re.I):
-            return INSERT[command["action"]][0].strip(" "), None
+    active = _active(commands, languages)
+    action = whole_command(text, commands, languages)
+    if action in STANDALONE:
+        return "", action
+    if action in INSERT:
+        return INSERT[action][0].strip(" "), None
     # Longer phrases first: "ikki nuqta" must win over "nuqta".
     for command in sorted(active, key=lambda c: -len(c["phrase"])):
         if command["action"] not in INSERT:
