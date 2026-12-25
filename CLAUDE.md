@@ -7,7 +7,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 1. O'zgarishni ishchi branchda qil. Versiyani va changelog'ni yangila (pastga qarang), testlarni o'tkaz, commit va push qil.
 2. Push `build` workflow'ini ishga tushiradi: haqiqiy Windows'da yig'adi, o'rnatadi va sinaydi. **Reliz chiqarmaydi.**
-3. Hamma qadam o'tsa, foydalanuvchiga yig'ish sahifasi havolasini ber. U pastdagi `SpeechPad-setup` artifact'ini (30 kun turadi) eskisining ustiga o'rnatib sinaydi. Nima o'zgargani va nimani sinash kerakligini yoz.
+3. Hamma qadam o'tsa, foydalanuvchiga yig'ish sahifasi havolasini ber. U pastdagi `SpeechPad-setup` (yoki `SpeechPad-offline-CPU`, `SpeechPad-offline-NVIDIA`) artifact'ini (30 kun turadi) eskisining ustiga o'rnatib sinaydi. Nima o'zgargani va nimani sinash kerakligini yoz.
 4. Foydalanuvchi xato aytsa, 1-qadamga qayt.
 5. **Relizni faqat foydalanuvchi sinab ko'rib, shu versiya uchun aniq "relizga chiqar" deganidan keyin chiqar.** Eski ruxsat yangi versiyaga o'tmaydi.
 6. Relizdan keyin `main` ga qo'shishni so'ra: yangi sessiya `main` dan boshlanadi. Tugallanmagan ish boshqa branchda qolsa, foydalanuvchiga branch nomini ayt.
@@ -26,7 +26,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 - Model, katta fayllar, token, parol va foydalanuvchining ovoz yozuvlari git'ga qo'shilmaydi. Repo ochiq: shaxsiy ma'lumot yozma.
 - Dastur interfeysi va changelog ruscha, kod va izohlar inglizcha, README o'zbekcha.
 - Optimizatsiya muhim: bo'sh turganda CPU 0 %, ortiqcha kutubxona yo'q. PyTorch qo'shilmaydi.
-- Model setup ichiga kirmaydi, uni dastur o'zi yuklaydi. Yangilanish delta bo'lib qoladi.
+- Uchta installer bor: `-setup` (modelsiz, uni dastur o'zi yuklaydi), `-offline-CPU` va `-offline-NVIDIA` (model ichida, internetsiz kompyuterlar uchun). Hammasi bitta `packaging/setup.iss` dan yig'iladi, dastur bir xil. Yangilanish hammasida delta bo'lib qoladi va modelga tegmaydi.
 
 ## Versiya va reliz
 
@@ -86,6 +86,7 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Model uchun til tanlovi faqat maslahat, qat'iy filtr emas.
 - Modellar mustaqil: faqat GPU paketi bo'lsa ham dastur ishlashi kerak (`engine.model_ready`, `gpu_only`). Kichik fayllar ikkala paketda umumiy, `packs.remove` ularni saqlaydi.
 - Dialog (modal) ochiq paytda xabarni asosiy oynada ko'rsatma, orqada qoladi: `app.notice` alohida oynada, ekran pastida chiqadi.
+- GitHub relizidagi har bir fayl 2 GiB dan kichik bo'lishi shart, NVIDIA varianti eng kuchli 7z siqishda ham ≈2,5 GB. Shuning uchun u ikki fayl: `.exe` (dastur va CUDA) va `.bin` (fp16 modelning o'zi, `setup.iss` sha256 ni tekshiradi).
 - Ovoz fayli matndan ≈0,2 s keyin saqlanadi.
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
