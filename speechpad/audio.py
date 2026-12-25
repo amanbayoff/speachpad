@@ -79,6 +79,8 @@ class Recorder:
     def __init__(self):
         self._stream = None
         self._blocks: list[np.ndarray] = []
+        self._total_samples = 0
+        self._lock = threading.Lock()  # The sound card adds blocks from its own thread.
         self._failed = threading.Event()
         self.level = 0.0
 
@@ -95,24 +97,24 @@ class Recorder:
     @property
     def seconds(self) -> float:
         """Length of the current recording."""
-        return sum(map(len, self._blocks)) / RATE
+        return self._total_samples / RATE
 
     def tail(self, begin: int, limit: int) -> tuple[np.ndarray, int]:
         """Return what was recorded since the sample `begin`, `limit` samples at most, and where that starts."""
-        blocks = self._blocks[:]  # The sound card adds more from its own thread.
-        total = sum(map(len, blocks))
-        first = max(begin, total - limit)
-        wanted, found, count = total - first, 0, 0
-        while found < wanted:
-            count += 1
-            found += len(blocks[-count])
-        if wanted <= 0:
+        with self._lock:
+            first = max(begin, self._total_samples - limit)
+            wanted, found, count = self._total_samples - first, 0, 0
+            while found < wanted:
+                count += 1
+                found += len(self._blocks[-count])
+            blocks = self._blocks[-count:] if count else []
+        if not blocks:
             return np.zeros(0, dtype=np.int16), first
-        return np.concatenate(blocks[-count:])[-wanted:], first
+        return np.concatenate(blocks)[-wanted:], first
 
     def start(self, name: str = "") -> None:
         """Open the microphone. Raises `MicrophoneError`."""
-        self._blocks, self.level = [], 0.0
+        self._take()
         self._failed.clear()
         if fake := os.environ.get("SPEECHPAD_FAKE_MIC"):
             self._stream = _FakeStream(fake, self._add)
@@ -137,8 +139,17 @@ class Recorder:
             raise MicrophoneError(tr("Микрофон недоступен. Проверьте подключение и доступ в Windows.")) from error
 
     def _add(self, block: np.ndarray) -> None:
-        self._blocks.append(block)
+        with self._lock:
+            self._blocks.append(block)
+            self._total_samples += len(block)
         self.level = loudness(block)
+
+    def _take(self) -> list[np.ndarray]:
+        """Return the recorded blocks and forget them."""
+        with self._lock:
+            blocks, self._blocks, self._total_samples = self._blocks, [], 0
+        self.level = 0.0
+        return blocks
 
     def stop(self) -> np.ndarray:
         """Close the microphone and return the samples."""
@@ -149,7 +160,7 @@ class Recorder:
                 stream.close()
             except Exception:
                 log.exception("Microphone did not close cleanly")
-        blocks, self._blocks, self.level = self._blocks, [], 0.0
+        blocks = self._take()
         return np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.int16)
 
 
