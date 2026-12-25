@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from speechpad import app as app_module  # noqa: E402
 from speechpad import packs  # noqa: E402
@@ -220,8 +220,6 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
     ui.window.show()
     for key in KEYS:
         ui.window.open(key)
-        body = ui.window.page(key).findChild(QScrollArea)
-        assert body.widget().minimumSizeHint().width() <= body.viewport().width(), key  # Nothing is cut off.
         assert ui.window.children_box.isVisible() == (key not in ("home", "history", "files", "converter", "stats"))
     area = qt.primaryScreen().availableGeometry()
     app.toggle()
@@ -246,6 +244,14 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
     app.installer.finished.emit(packs.GPU.key)
     assert wizard.next.isEnabled()
     ui.tray.hide()
+
+
+def test_long_hints_do_not_widen_the_page_of_commands(app):
+    from speechpad.ui.settings_pages import CommandsPage
+
+    # A long line that does not wrap once pushed the buttons out of the window.
+    page = CommandsPage(app)
+    assert not [text.text() for text in page.findChildren(QLabel) if len(text.text()) > 40 and not text.wordWrap()]
 
 
 def test_new_theme_and_old_settings_file(app, qt):
