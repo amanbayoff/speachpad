@@ -1,7 +1,9 @@
 """Small dialogs: a question, a form, the changelog, a new version."""
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFormLayout, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
 from speechpad.app import megabytes
 from speechpad.ui.frame import Dialog
@@ -25,10 +27,20 @@ def confirm(parent, title: str, text: str, action: str) -> bool:
     return bool(dialog.exec())
 
 
-class EntryDialog(Dialog):
-    """Edits one row of a table."""
+MULTILINE = "multiline"
 
-    def __init__(self, parent, title: str, fields: list[tuple[str, str, object, list | None]], hint: str = ""):
+
+class EntryDialog(Dialog):
+    """Edits one row of a table. `check` returns what is wrong with the values, or an empty string."""
+
+    def __init__(
+        self,
+        parent,
+        title: str,
+        fields: list[tuple[str, str, object, list | str | None]],
+        hint: str = "",
+        check: Callable[[dict], str] | None = None,
+    ):
         super().__init__(parent, title)
         self.setMinimumWidth(460)
         self.body.addWidget(label(title, "subtitle"))
@@ -38,11 +50,16 @@ class EntryDialog(Dialog):
         form.setSpacing(12)
         self.fields = {}
         for key, name, value, items in fields:
-            field = Choice(items, value, lambda _: None) if items else QLineEdit(value)
+            if items == MULTILINE:
+                field = QPlainTextEdit(value, tabChangesFocus=True)
+                field.setFixedHeight(130)
+            else:
+                field = Choice(items, value, lambda _: None) if items else QLineEdit(value)
             self.fields[key] = field
             form.addRow(name, field)
         self.body.addLayout(form)
-        self.error = label("Заполните все поля", "error")
+        self._check = check
+        self.error = label("", "error", wrap=True)
         self.error.hide()
         self.body.addWidget(self.error)
         save = button("Сохранить", self._save, primary=True)
@@ -51,16 +68,27 @@ class EntryDialog(Dialog):
 
     def values(self) -> dict:
         """Return the entered values."""
-        return {k: f.currentData() if isinstance(f, Choice) else f.text().strip() for k, f in self.fields.items()}
+        return {k: self._value(f) for k, f in self.fields.items()}
+
+    @staticmethod
+    def _value(field) -> object:
+        if isinstance(field, Choice):
+            return field.currentData()
+        return (field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text()).strip()
 
     def _save(self) -> None:
-        if all(self.values().values()):
+        values = self.values()
+        full = all(values.values())
+        problem = (self._check(values) if self._check else "") if full else "Заполните все поля"
+        if not problem:
             self.accept()
             return
+        self.error.setText(problem)
         self.error.show()
+        self.adjustSize()
         for field in self.fields.values():
-            if isinstance(field, QLineEdit):
-                restyle(field, error=not field.text().strip())
+            if not isinstance(field, Choice):
+                restyle(field, error=not self._value(field))
 
 
 def teach(app, parent, row_id: int, selected: str) -> None:

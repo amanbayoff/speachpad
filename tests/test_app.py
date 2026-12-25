@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from speechpad import app as app_module  # noqa: E402
 from speechpad import packs  # noqa: E402
@@ -31,6 +31,7 @@ class FakeEngine(QObject):
 
     state_changed = Signal(str)
     result = Signal(int, str, float, float)
+    partial = Signal(int, object, float)
     progress = Signal(int, float, float, str)
     file_done = Signal(int, object, float)
     cancelled = Signal(int)
@@ -43,7 +44,7 @@ class FakeEngine(QObject):
         super().__init__()
         self.state, self.device, self.model_ready, self.gpu_only = client.UNLOADED, "cpu", True, False
         self.avoid_gpu, self.busy, self.pid, self.load_seconds = False, False, None, 0.0
-        self.requests, self.loads = [], 0
+        self.requests, self.loads, self.previews = [], 0, 0
 
     def load(self):
         self.loads += 1
@@ -57,6 +58,10 @@ class FakeEngine(QObject):
         return len(self.requests)
 
     transcribe = dictate
+
+    def preview(self, *_):
+        self.previews += 1
+        return 1000 + self.previews
 
 
 @pytest.fixture
@@ -238,7 +243,18 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
     app.engine.model_ready = True
     app.installer.finished.emit(packs.GPU.key)
     assert wizard.next.isEnabled()
+    title = "Модель уже установлена"  # An offline setup brings it.
+    assert not any(t.text() == title for t in wizard.findChildren(QLabel))
+    assert any(t.text() == title for t in Wizard(app, ui.window).findChildren(QLabel))
     ui.tray.hide()
+
+
+def test_long_hints_do_not_widen_the_page_of_commands(app):
+    from speechpad.ui.settings_pages import CommandsPage
+
+    # A long line that does not wrap once pushed the buttons out of the window.
+    page = CommandsPage(app)
+    assert not [text.text() for text in page.findChildren(QLabel) if len(text.text()) > 40 and not text.wordWrap()]
 
 
 def test_new_theme_and_old_settings_file(app, qt):

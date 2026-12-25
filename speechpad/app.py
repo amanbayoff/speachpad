@@ -16,13 +16,15 @@ from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
 from speechpad.history import History
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir, models_folder
+from speechpad.preview import Preview
 from speechpad.text.commands import apply_dictionary
-from speechpad.text.pipeline import finish, spelling
+from speechpad.text.pipeline import finish, plain, spelling
 from speechpad.win import desktop
 from speechpad.win.hotkey import Hotkey
 
 log = logging.getLogger(__name__)
 MIN_SECONDS = 0.3
+PREVIEW_MS = 1000  # How often the text on the screen follows the speech.
 MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
 
 
@@ -75,11 +77,14 @@ class App(QObject):
         self.cpu_only_reason = ""
         self._jobs: dict[int, _Job] = {}
         self._target = _Job()
+        self._preview: Preview | None = None
+        self._preview_job = 0
         self._held = False  # The recording lasts as long as the hotkey is held.
         self._again: dict[int, tuple[int, str]] = {}
 
         self.engine.state_changed.connect(self._on_engine_state)
         self.engine.result.connect(self._on_result)
+        self.engine.partial.connect(self._on_partial)
         self.engine.failed.connect(self._on_failed)
         self.engine.fallback.connect(self._on_fallback)
         self.engine.broken.connect(self._on_broken)
@@ -94,6 +99,7 @@ class App(QObject):
         self._unload_timer = QTimer(self, singleShot=True, timeout=self._unload_when_free)
         self._watch_timer = QTimer(self, interval=3000, timeout=self._watch)
         self._update_timer = QTimer(self, interval=6 * 3600_000, timeout=self._check_updates_if_due)
+        self._preview_timer = QTimer(self, singleShot=True, timeout=self._ask_preview)
         self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
 
     # Recording ---------------------------------------------------------------------------------
@@ -152,6 +158,10 @@ class App(QObject):
         if self.settings["sound"]:
             audio.signal("start")
         self._record_timer.start()
+        self._drop_preview()
+        if self.settings["preview"] and self.settings["indicator"] and not done:
+            self._preview = Preview(lambda raw: plain(raw, self.settings))
+            self._preview_timer.start(PREVIEW_MS)
         log.info("Recording started, engine: %s", self.engine.state)
         self.status_changed.emit()
         return True
@@ -183,11 +193,15 @@ class App(QObject):
                 samples.tobytes(), self.language_code(), self.settings["output"] == "e2e", str(job.audio or "") or None
             )
             self._jobs[number] = job
+        if not self._jobs:
+            self._drop_preview()
         self.status_changed.emit()
 
     def _end_recording(self):
         self._held = False
         self._record_timer.stop()
+        self._preview_timer.stop()
+        self._preview_job = 0  # An answer that is still on its way is too late.
         self.hotkey.release_escape()
         samples = self.recorder.stop()
         if self.settings["sound"]:
@@ -199,6 +213,7 @@ class App(QObject):
         if not self.recording:
             return
         self._end_recording()
+        self._drop_preview()
         log.info("Recording cancelled")
         if self._target.done:
             self._target.done("", "Запись отменена")
@@ -217,6 +232,35 @@ class App(QObject):
             self.stop_recording()
         self.status_changed.emit()
 
+    # Preview -----------------------------------------------------------------------------------
+
+    @property
+    def preview(self) -> str:
+        """What was understood so far. It is only shown: the result comes from the whole recording."""
+        return self._preview.text if self._preview else ""
+
+    def _drop_preview(self) -> None:
+        self._preview_timer.stop()
+        self._preview, self._preview_job = None, 0
+
+    def _ask_preview(self) -> None:
+        if not self.recording or self._preview is None:
+            return
+        samples = self._preview.next_samples(self.recorder) if self.engine.state == READY else b""
+        if samples:
+            self._preview_job = self.engine.preview(samples, self.language_code(), self.settings["output"] == "e2e")
+        if not self._preview_job:  # The model is loading or works on a file.
+            self._preview_timer.start(PREVIEW_MS)
+
+    def _on_partial(self, number: int, words: list, took: float) -> None:
+        if not number or number != self._preview_job:
+            return
+        self._preview_job = 0
+        self._preview.update(words)
+        # A slow computer gets longer pauses: the preview takes a third of the time of the processor at most.
+        self._preview_timer.start(round(max(PREVIEW_MS - 1000 * took, 2000 * took)))
+        self.status_changed.emit()
+
     def language_code(self) -> str:
         """What the model is told about the language: one code or all enabled ones."""
         chosen = self.settings["languages"] if self.settings["auto_language"] else [self.settings["language"]]
@@ -230,8 +274,10 @@ class App(QObject):
         self._restart_unload_timer()
         if job is None:
             return
+        if not self.recording:  # Else it already belongs to the next recording.
+            self._drop_preview()
         if job.done:
-            job.done(finish(raw, {**self.settings, "commands_enabled": False}).text, "")
+            job.done(plain(raw, self.settings), "")
             self.status_changed.emit()
             return
         result = finish(raw, self.settings)
@@ -293,6 +339,8 @@ class App(QObject):
     def _on_failed(self, number: int, message: str) -> None:
         job, again = self._jobs.pop(number, None), self._again.pop(number, None)
         self._restart_unload_timer()
+        if number == self._preview_job or not self.recording:
+            self._drop_preview()  # A preview that fails is not worth a message.
         if job is not None or again:
             if job and job.done:
                 job.done("", f"Не удалось распознать речь: {message}")
@@ -400,6 +448,9 @@ class App(QObject):
             self._restart_unload_timer()
         elif state == UNLOADED:
             self._unload_timer.stop()
+            if self._preview_job:  # The engine stopped in the middle of a preview.
+                self._preview_job = 0
+                self._preview_timer.start(PREVIEW_MS)
         self._update_watch()
         self.status_changed.emit()
 

@@ -16,7 +16,7 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     """Run the scenario and print what happened as JSON."""
     from speechpad import updater
     from speechpad.app import App
-    from speechpad.ui.dialogs import EntryDialog, NewsDialog
+    from speechpad.ui.dialogs import MULTILINE, EntryDialog, NewsDialog
     from speechpad.ui.window import KEYS, Interface, Wizard
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -55,15 +55,22 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     shot(ui.toast, "toast")
     wait(lambda: app.last.text)
     report["first_dictation"] = {"text": app.last.text, "seconds": round(time.monotonic() - started, 2)}
+    before = app.last.text
+    app.toggle()
+    wait(lambda: app.preview)
+    report["preview"] = app.preview
+    report["preview_is_not_a_result"] = app.last.text == before and len(app.history.search()) == 1
+    shot(ui.floating, "floating-preview")
     started = time.monotonic()
     app.last.text = ""
-    app.toggle()
     app.toggle()
     wait(lambda: app.last.text)
     report["second_dictation_seconds"] = round(time.monotonic() - started, 2)
     app.toggle()
     app.cancel_recording()
     report["cancelled"] = not app.engine.busy and app.status == "ready"
+    address = "Toshkent sh., Chilonzor tumani, 12-uy, 45-xonadon"
+    app.change(snippets=[{"phrase": "manzil", "text": address}, {"phrase": "менің мекенжайым", "text": "Шымкент қ."}])
     for name in KEYS:
         ui.window.open(name)
         page = ui.window.page(name)
@@ -98,6 +105,13 @@ def main(folder: Path, sound: str, dark: bool) -> None:
         word.show()
         shot(word, "word")
         word.close()
+        fields = [("phrase", "Фраза", "manzil", None), ("text", "Текст", address, MULTILINE)]
+        hint = "Например, фраза «manzil», а текст — ваш полный адрес. Текст хранится только на этом компьютере."
+        snippet = EntryDialog(ui.window, "Добавить", fields, hint, lambda _: "Фрагмент с такой фразой уже есть")
+        snippet.show()
+        snippet._save()
+        shot(snippet, "snippet")
+        snippet.close()
         ui.window.showMaximized()
         shot(ui.window, "maximized")
         ui.window.showNormal()

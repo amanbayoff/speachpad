@@ -15,7 +15,7 @@ env:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -144,6 +144,91 @@ jobs:
           $left = (Get-ChildItem -Recurse -File $shared).Name
           if ("$left" -ne "my document.txt") { throw "Left in the shared folder: $left" }
           "PASS  files of the user survive the uninstall"
+      - name: Offline setups
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          foreach ($e in @("CPU", "BASE"), @("NVIDIA", "GPU")) {
+            $env:SPEECHPAD_MODELS = "$PWD\payload\$($e[0])"
+            python -c "from speechpad import packs; packs.install(packs.$($e[1]))"  # Checks every checksum.
+            if ($LASTEXITCODE) { exit 1 }
+            # The largest file of the NVIDIA edition stays outside of its .exe, see setup.iss.
+            $bin = python -c "from speechpad import packs; i = max(packs.$($e[1]).items, key=lambda i: i.size); print(i.name, i.size, i.sha256)"
+            $name, $size, $hash = $bin -split " "
+            $began = Get-Date
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DEdition=$($e[0])" "/DModels=$env:SPEECHPAD_MODELS" "/DBinName=$name" "/DBinSize=$size" "/DBinHash=$hash" "/O$PWD\out\offline" packaging/setup.iss
+            if ($LASTEXITCODE) { exit 1 }
+            if ($e[0] -eq "NVIDIA") { Move-Item "$env:SPEECHPAD_MODELS\$name" "out\offline\SpeechPad-$env:VERSION-offline-NVIDIA.bin" }
+            "$($e[0]) packed in {0:N0} s" -f ((Get-Date) - $began).TotalSeconds
+            Remove-Item -Recurse -Force $env:SPEECHPAD_MODELS
+          }
+          Get-ChildItem out/offline | % { "{0}  {1:N1} MiB" -f $_.Name, ($_.Length/1MB); if ($_.Length -ge 2GB) { throw "Too large for a release" } }
+          "Free on the disk: {0:N1} GiB" -f ((Get-PSDrive C).Free/1GB)
+          "OFFLINE=yes" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && env.OFFLINE }}
+        with:
+          name: SpeechPad-offline-CPU
+          path: out/offline/*-CPU*
+          retention-days: 30
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && env.OFFLINE }}
+        with:
+          name: SpeechPad-offline-NVIDIA
+          path: out/offline/*-NVIDIA*
+          retention-days: 30
+          compression-level: 0
+      - name: Test the NVIDIA setup without its second file
+        if: ${{ !cancelled() && env.OFFLINE }}
+        run: |
+          function Refuses($what) {
+            $p = Start-Process $alone.FullName "/VERYSILENT /SUPPRESSMSGBOXES" -Wait -PassThru
+            if (-not $p.ExitCode -or (Test-Path $env:EXE)) { throw "The setup accepted a $what .bin" }
+            "PASS  the setup refuses a $what .bin, code $($p.ExitCode)"
+          }
+          New-Item -ItemType Directory alone | Out-Null
+          $exe = Get-Item out/offline/*-NVIDIA.exe
+          $alone = Copy-Item $exe alone -PassThru
+          python scripts/windows_test.py $alone.FullName setup-says "нет файла"
+          if ($LASTEXITCODE) { exit 1 }
+          Refuses "missing"
+          "half" > "alone/$($exe.BaseName).bin"
+          Refuses "damaged"
+          python scripts/windows_test.py $exe.FullName setup-says "не найдена видеокарта NVIDIA"
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item -Recurse -Force alone
+      - name: Test the offline setups without internet
+        if: ${{ !cancelled() && env.OFFLINE }}
+        run: |
+          function Check-Model($pack) {
+            python -c "from speechpad import packs; p = packs.$pack; assert packs.installed(p) and not packs.remaining(p)"
+            if ($LASTEXITCODE) { throw "The model $pack is not complete" }
+            "PASS  the model $pack is complete"
+          }
+          foreach ($e in @("CPU", "BASE"), @("NVIDIA", "GPU")) {
+            "Edition $($e[0])"
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SpeechPad" -ErrorAction SilentlyContinue
+            $p = Start-Process (Get-Item "out/offline/*-$($e[0]).exe") "/VERYSILENT /SUPPRESSMSGBOXES /LOG=$env:TEMP\offline.log" -Wait -PassThru
+            if ($p.ExitCode) { Get-Content "$env:TEMP\offline.log" -Tail 40; exit 1 }
+            Check-Model $e[1]
+            New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
+            python scripts/windows_test.py $env:EXE offline-start
+            $code = $LASTEXITCODE
+            Remove-NetFirewallRule -DisplayName offline
+            if ($code) { exit $code }
+            # The files of the delta test above: an offline installation gets the same updates and keeps its model.
+            $server = Start-Process python "-m http.server 8765 --bind 127.0.0.1 --directory web" -PassThru -WindowStyle Hidden
+            $env:TEST_MANIFEST = "http://127.0.0.1:8765/manifest.json"; $env:TEST_VERSION = "99.0.0"
+            python scripts/windows_test.py $env:EXE update
+            $code = $LASTEXITCODE
+            Stop-Process $server
+            if ($code) { exit $code }
+            Check-Model $e[1]
+            Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+            Start-Sleep 5
+            if (Test-Path "$env:LOCALAPPDATA\Programs\SpeechPad") { throw "The program was not removed completely" }
+            Check-Model $e[1]
+          }
       - name: Publish
         if: startsWith(github.event.head_commit.message, 'Release v')  # Only when every step above passed.
         run: |
@@ -153,5 +238,5 @@ jobs:
           $files = Get-ChildItem out/files/*.xz | % FullName
           for ($i = 0; $i -lt $files.Count; $i += 20) { gh release upload update-files --clobber @($files[$i..([Math]::Min($i + 19, $files.Count - 1))]); if ($LASTEXITCODE) { exit 1 } }
           python scripts/release_notes.py > notes.md
-          gh release create "v$env:VERSION" --target $env:GITHUB_SHA --title "SpeechPad $env:VERSION" --notes-file notes.md --latest (Get-Item out/SpeechPad-*-setup.exe) out/files/manifest.json
+          gh release create "v$env:VERSION" --target $env:GITHUB_SHA --title "SpeechPad $env:VERSION" --notes-file notes.md --latest (Get-Item out/SpeechPad-*-setup.exe) out/files/manifest.json @(Get-ChildItem out/offline/* | % FullName)
           exit $LASTEXITCODE

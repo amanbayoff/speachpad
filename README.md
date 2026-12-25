@@ -5,10 +5,25 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 ## O'rnatish
 
-1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan `SpeechPad-…-setup.exe` faylini yuklab oling va oching. Administrator huquqi kerak emas.
+1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan bitta variantni yuklab oling va `.exe` ni oching. Administrator huquqi kerak emas.
+
+   | Fayl | Hajmi | Kimga |
+   |---|---|---|
+   | `SpeechPad-…-setup.exe` | ≈60 MB | internet bor: modelni dastur o'zi yuklaydi |
+   | `SpeechPad-…-offline-CPU.exe` | ≈0,9 GB | internetsiz kompyuterga, har qandayiga mos: model ichida |
+   | `SpeechPad-…-offline-NVIDIA.exe` **va** `SpeechPad-…-offline-NVIDIA.bin` | birga ≈2,8 GB | internetsiz, NVIDIA videokartali kompyuterga: ikkala fayl ham kerak |
+
+   Uchala variant bir xil yangilanadi, model joyida qoladi.
 2. Windows "SmartScreen" ogohlantirsa: **Подробнее → Выполнить в любом случае**. Dastur pullik sertifikat bilan imzolanmagan, shuning uchun bu oyna chiqadi.
-3. Birinchi ochilishda dastur modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
+3. Oddiy variantda dastur birinchi ochilishda modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
 4. Mikrofon va tugmani tanlang, sinab ko'ring.
+
+**NVIDIA oflayn variantini o'rnatish:**
+
+1. Ikkala faylni ham yuklab oling: `.exe` va `.bin`. Nomini o'zgartirmang.
+2. Ikkalasini bitta papkaga qo'ying. Internetsiz kompyuter uchun ikkalasini fleshkaga ko'chiring.
+3. `.exe` ni oching. `.bin` ni ochish shart emas, installer uni o'zi topadi va butunligini tekshiradi.
+4. O'rnatilgach, ikkala faylni o'chirsangiz bo'ladi.
 
 **Talab:** 64-bitli Windows 10 (2004) yoki 11, 4 GB RAM (8 GB tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
 
@@ -18,10 +33,12 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 |---|---|
 | Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma va usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
 | Yozishni bekor qilish | yozish paytida `Esc`: matn hech qayerga yozilmaydi |
+| Gapirayotganda matnni ko'rish | yozish panelida kulrang qoralama chiqadi va o'zgarib turadi. Kursor turgan joyga faqat yakuniy matn yoziladi. **Настройки → Диктовка → Текст во время речи** da o'chiriladi |
 | Yangi qator, nuqta, vergul | gap ichida ayting: "yangi qator", "nuqta", "vergul" / «новая строка», «точка» / «жаңа жол», «нүкте» |
 | Oxirgi matnni o'chirish | alohida ayting: "o'chir" / «удали» / «өшір», yoki **Отменить последнее** |
 | O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Настройки → Языки и текст** |
 | Ism va atamalar | matndagi xato so'zni belgilab, **В словарь** ni bosing. Hammasi: **Настройки → Команды и словарь** |
+| Uzun matnni qisqa so'z bilan yozish | **Настройки → Команды и словарь → Фрагменты** da "manzil" so'ziga to'liq manzilingizni yozib qo'ying. Keyin faqat "manzil" deb ayting. Gap ichida aytilsa, oddiy so'z bo'lib qoladi |
 | Boshqa tilda qayta tanish | **История → Распознать заново** |
 | Tarixni tozalash | **История → Очистить историю** |
 | Windows bilan birga ochilishi | **Настройки → Вид и запуск** |
@@ -43,6 +60,7 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О 
 - Til tanlovi model uchun ko'rsatma, qat'iy filtr emas: belgilanmagan tilda gapirsangiz ham, u matn yozishi mumkin.
 - Administrator nomidan ochilgan dasturlarga Windows matn qo'yishga ruxsat bermaydi. Matnni SpeechPad oynasidan nusxalang.
 - **Отменить последнее** oxirgi matn uzunligicha Backspace bosadi. Diktovkadan keyin o'zingiz yozgan bo'lsangiz, o'sha harflar o'chadi.
+- Fragmentlar matni `%LOCALAPPDATA%\SpeechPad\settings.json` faylida shifrlanmagan holda turadi va **Экспорт** qilingan sozlamalar fayliga ham kiradi. Parol yozmang.
 - Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Настройки → Хранение данных** bo'limida o'zgaradi.
 
 ## O'lchovlar
@@ -55,6 +73,8 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О 
 | Windows'da birinchi diktovka, model yuklanishi bilan birga | 2,7–5 s |
 | Windows'da keyingi diktovkalar (≈6 s nutq) | 0,3–1,3 s |
 | Windows'da xotira | dastur 141 MB, model yuklanganda yana ≈ 910 MB |
+| Gapirayotgandagi matn, 4 yadroli server CPU | har yangilanish ≈ 0,4 s (ko'pi bilan 0,6 s), yozish paytida CPU ≈ 27 % (bir yadroning 107 % i) |
+| Yakuniy matn, tugatish yangilanish paytiga to'g'ri kelsa | 10 s nutqda 0,5 s o'rniga 1,1 s |
 | Trayda bo'sh turganda CPU | 0 % |
 | Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
 
