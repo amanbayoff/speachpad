@@ -1,13 +1,18 @@
 """Work that is not repeated, and proof that nothing is missed because of that."""
 
+import time
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
+import pytest
 from test_app import app, qt, say  # noqa: F401
 
 from speechpad import app as app_module
 from speechpad import packs
 from speechpad.audio import RATE, Recorder
+from speechpad.engine import asr, client, media, vad
+from speechpad.engine.worker import Worker
 from speechpad.ui import theme
 
 
@@ -93,3 +98,155 @@ def test_the_history_is_cleaned_once_a_day(app, monkeypatch):  # noqa: F811
     assert len(cleaned) == 1
     app.change(text_days=30)
     assert cleaned[-1][1] == 30
+
+
+class Loud:
+    """Stands for the voice detector: a loud frame is speech. It also checks the end of the frame before."""
+
+    def __init__(self):
+        self.before = np.zeros(vad.CONTEXT, dtype=np.float32)
+
+    def run(self, _names, inputs):
+        window = inputs["input"]
+        assert window.shape == (1, vad.CONTEXT + vad.HOP) and window.dtype == np.float32
+        assert (window[0, : vad.CONTEXT] == self.before).all()
+        self.before = window[0, -vad.CONTEXT :].copy()
+        return np.array([[np.abs(window[0, vad.CONTEXT :]).max()]]), inputs["state"]
+
+
+def pieces(sound, sizes):
+    segmenter = vad.Segmenter.__new__(vad.Segmenter)
+    segmenter._session, segmenter._threshold = Loud(), 0.45
+    blocks, at = [], 0
+    while at < len(sound):
+        blocks.append(sound[at : at + sizes[len(blocks) % len(sizes)]])
+        at += len(blocks[-1])
+    return list(segmenter.split(blocks))
+
+
+def test_the_pieces_do_not_depend_on_the_blocks():
+    noise = np.random.default_rng(1)
+    parts = []
+    for speech, pause in ((3, 2), (0.05, 2), (12, 0.7), (60, 3), (1, 0.3)):
+        parts += [noise.uniform(0.5, 1, int(speech * RATE)), noise.uniform(0, 0.2, int(pause * RATE))]
+    sound = np.concatenate(parts).astype(np.float32)
+    whole = pieces(sound, [len(sound)])
+    assert len(whole) >= 5 and max(len(piece) for _, piece in whole) <= vad.MAX_SECONDS * RATE
+    for start, piece in whole:
+        begin = round(start * RATE)
+        assert (piece[: len(sound) - begin] == sound[begin : begin + len(piece)]).all()
+    for sizes in ([1000], [512], [7, 100, 3000, 511, 1], [100_000, 5]):
+        found = pieces(sound, sizes)
+        assert [start for start, _ in found] == [start for start, _ in whole]
+        assert all((one == two).all() for (_, one), (_, two) in zip(found, whole, strict=True))
+
+
+class Pipe:
+    """The app side of the worker: gives requests and keeps the answers."""
+
+    def __init__(self, *requests):
+        self.requests, self.answers = list(requests), []
+
+    def recv(self):
+        if not self.requests:
+            raise EOFError
+        return self.requests.pop(0)
+
+    def send(self, message):
+        self.answers.append(message)
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    """A worker without a model that writes recordings slowly."""
+
+    class Model:
+        load_seconds = 0.0
+
+        def __init__(self, *_): ...
+
+        def warm_up(self):
+            return 0.0
+
+        def recognize(self, *_):
+            return [asr.Word("salom", 0.0, 1.0)]
+
+    def slow(path, pcm):
+        time.sleep(0.2)
+        if path == "broken":
+            raise OSError("disk is full")
+        Path(path).write_bytes(pcm.tobytes())
+
+    monkeypatch.setattr(asr, "Recognizer", Model)
+    monkeypatch.setattr(vad, "Segmenter", lambda _: type("Whole", (), {"split": lambda _, b: [(0.0, b[0])]})())
+    monkeypatch.setattr(media, "save_opus", slow)
+    return lambda *requests: Worker(Pipe(*requests), "")
+
+
+def test_the_next_dictation_does_not_wait_for_the_file(worker, tmp_path):
+    sound = np.arange(100, dtype=np.int16).tobytes()
+    paths = [str(tmp_path / name) for name in ("a", "b")]
+    running = worker(
+        *(("dictate", n, sound, "uz", True, path) for n, path in enumerate([paths[0], "broken", paths[1]]))
+    )
+    running.run("cpu")
+    kinds = [answer[0] for answer in running._conn.answers]
+    assert kinds == ["loaded", "result", "result", "result", "saved", "saved", "saved"]
+    assert [Path(path).read_bytes() for path in paths] == [sound, sound]  # The end of the worker waited for both.
+
+
+def test_a_recording_is_complete_before_it_is_read_again(worker, tmp_path, monkeypatch):
+    path, sizes = tmp_path / "a", []
+    monkeypatch.setattr(media, "duration", lambda p: sizes.append(Path(p).stat().st_size) or 0.0)
+    monkeypatch.setattr(media, "decode", lambda _: iter(()))
+    sound = np.ones(100, dtype=np.int16).tobytes()
+    worker(("dictate", 1, sound, "uz", True, str(path)), ("file", 2, str(path), "uz", True)).run("cpu")
+    assert sizes == [200]
+
+
+def test_the_program_waits_for_a_recording_that_is_being_written(qt):  # noqa: F811
+    waited = []
+
+    class Process:
+        def join(self, seconds):
+            waited.append(seconds)
+
+        def is_alive(self):
+            return False
+
+    def end(*messages):
+        engine = client.Engine("")
+        engine._process, engine._conn = Process(), type("Conn", (), {"close": lambda _: None})()
+        engine._jobs = {1: ("dictate", 1, b"", "uz", True, "a.ogg"), 2: ("dictate", 2, b"", "uz", True, None)}
+        for message in messages:
+            engine._on_message(engine._generation, message)
+        engine.unload()
+        return waited.pop()
+
+    assert end(("result", 1, "salom", 1.0, 0.1)) == client.SAVE_SECONDS
+    assert end(("result", 1, "salom", 1.0, 0.1), ("saved",)) < 1
+    assert end(("result", 1, "", 1.0, 0.1)) < 1  # Nothing was said, so nothing is saved.
+    assert end(("result", 2, "salom", 1.0, 0.1)) < 1
+
+
+def test_a_text_head_is_loaded_when_it_is_needed(monkeypatch):
+    made = []
+
+    class Head:
+        def __init__(self, _folder, _config, _encoder, e2e):
+            made.append(e2e)
+
+        def recognize_batch(self, waves, lengths, language):
+            assert waves.dtype == np.float32 and waves.shape == (1, lengths[0])
+            yield type("Result", (), {"tokens": None, "timestamps": None, "end_timestamps": None})
+
+    monkeypatch.setattr(asr, "_Head", Head)
+    monkeypatch.setattr(asr.ort, "InferenceSession", lambda *_: None)
+    monkeypatch.setattr(asr.Path, "read_text", lambda *_, **__: "{}")
+    recognizer = asr.Recognizer("")
+    assert not made
+    recognizer.warm_up()
+    recognizer.recognize(np.zeros(10), "uz", True)
+    assert made == [True]
+    recognizer.recognize(np.zeros(RATE, dtype=np.float32), "uz", False)
+    assert made == [True, False]

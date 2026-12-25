@@ -1,7 +1,9 @@
 """The engine process. It owns the model; when it ends, Windows takes back all RAM and VRAM."""
 
 import logging
+import queue
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -21,16 +23,58 @@ def threads_for_this_cpu() -> int:
     return max(1, min(8, cores - 1 if cores > 4 else cores))
 
 
+class Saver:
+    """Writes recordings in its own thread, so the next dictation does not wait: ten minutes of speech take seconds."""
+
+    def __init__(self, done):
+        self._done = done
+        self._waiting: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+
+    def save(self, path: str, pcm: np.ndarray) -> None:
+        """Take a recording. `done` is called when it is on the disk, or cannot be written."""
+        self._waiting.put((path, pcm))
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def wait(self) -> None:
+        """Return when everything is written."""
+        self._waiting.join()
+
+    def _run(self) -> None:
+        while True:
+            path, pcm = self._waiting.get()
+            try:
+                from speechpad.engine.media import save_opus
+
+                save_opus(path, pcm)
+            except Exception:
+                log.exception("Recording was not saved")
+            del pcm  # Not kept until the next one comes.
+            try:
+                self._done()
+            except OSError:
+                pass  # The app is gone; the main thread notices it too.
+            self._waiting.task_done()
+
+
 class Worker:
     """Handles requests from the app one by one. Dictation goes ahead of file transcription."""
 
     def __init__(self, conn, models: str):
         self._conn = conn
+        self._sending = threading.Lock()  # The saver answers from its own thread.
+        self._saver = Saver(lambda: self._send(("saved",)))
         self._models = Path(models)
         self._recognizer = None
         self._segmenter = None
         self._waiting: deque[tuple] = deque()
         self._cancelled: set[int] = set()
+
+    def _send(self, message: tuple) -> None:
+        with self._sending:
+            self._conn.send(message)
 
     def run(self, device: str) -> None:
         """Load the model, then serve until the app closes the pipe or asks to quit."""
@@ -41,7 +85,7 @@ class Worker:
             self._recognizer = Recognizer(self._models, device, threads_for_this_cpu())
             warm = self._recognizer.warm_up()
             self._segmenter = Segmenter(assets() / "silero_vad.onnx")
-            self._conn.send(("loaded", device, self._recognizer.load_seconds, warm))
+            self._send(("loaded", device, self._recognizer.load_seconds, warm))
             while True:
                 request = self._waiting.popleft() if self._waiting else self._conn.recv()
                 if request[0] == "quit":
@@ -49,9 +93,11 @@ class Worker:
                 self._handle(request)
         except GpuError as error:
             log.warning("GPU failed: %s", error)
-            self._conn.send(("gpu_failed", str(error)))
+            self._send(("gpu_failed", str(error)))
         except (EOFError, BrokenPipeError, ConnectionError):
             return
+        finally:
+            self._saver.wait()  # A recording must not stay half written.
 
     def _handle(self, request: tuple) -> None:
         from speechpad.engine.asr import GpuError
@@ -66,7 +112,7 @@ class Worker:
             raise
         except Exception as error:
             log.exception("Request %s failed", kind)
-            self._conn.send(("error", job, str(error)))
+            self._send(("error", job, str(error)))
 
     def _dictate(self, job: int, samples: bytes, language: str, e2e: bool, audio_path: str | None) -> None:
         pcm = np.frombuffer(samples, dtype=np.int16)
@@ -75,14 +121,9 @@ class Worker:
         pieces = self._segmenter.split([audio])
         texts = [" ".join(w.text for w in self._recognizer.recognize(p, language, e2e)) for _, p in pieces]
         text = " ".join(t for t in texts if t)
-        self._conn.send(("result", job, text, len(pcm) / 16000, time.perf_counter() - started))
+        self._send(("result", job, text, len(pcm) / 16000, time.perf_counter() - started))
         if audio_path and text:
-            try:
-                from speechpad.engine.media import save_opus
-
-                save_opus(audio_path, pcm)
-            except Exception:
-                log.exception("Recording was not saved")
+            self._saver.save(audio_path, pcm)
 
     def _preview(self, job: int, samples: bytes, language: str, e2e: bool) -> None:
         """Recognise the end of a recording that still goes on. The result of the dictation never uses this."""
@@ -93,11 +134,12 @@ class Worker:
             for start, piece in self._segmenter.split([audio])
             for w in self._recognizer.recognize(piece, language, e2e)
         ]
-        self._conn.send(("partial", job, words, time.perf_counter() - started))
+        self._send(("partial", job, words, time.perf_counter() - started))
 
     def _file(self, job: int, path: str, language: str, e2e: bool) -> None:
         from speechpad.engine import media
 
+        self._saver.wait()  # It may be the recording of a moment ago.
         total, position = media.duration(path), 0.0
 
         def blocks():
@@ -114,7 +156,7 @@ class Worker:
             for block in blocks():
                 if position - reported >= 5:  # Also shows progress through long silence.
                     reported = position
-                    self._conn.send(("progress", job, position, total, ""))
+                    self._send(("progress", job, position, total, ""))
                     self._listen()
                 if job in self._cancelled:
                     return
@@ -123,15 +165,15 @@ class Worker:
         for start, piece in self._segmenter.split(counted()):
             found = self._recognizer.recognize(piece, language, e2e)
             words += [(w.text, start + w.start, start + w.end) for w in found]
-            self._conn.send(("progress", job, position, total, " ".join(w.text for w in found)))
+            self._send(("progress", job, position, total, " ".join(w.text for w in found)))
             self._listen()
             if job in self._cancelled:
                 break
         if job in self._cancelled:
             self._cancelled.discard(job)
-            self._conn.send(("cancelled", job))
+            self._send(("cancelled", job))
         else:
-            self._conn.send(("file_done", job, words, position))
+            self._send(("file_done", job, words, position))
 
     def _listen(self) -> None:
         """Between two pieces of a file: serve dictation at once, keep other requests for later."""
@@ -155,7 +197,7 @@ class Worker:
         self._recognizer.recognize(sample, "auto", True)
         seconds = time.perf_counter() - started
         rss = psutil.Process().memory_info().rss
-        self._conn.send(("bench", job, len(sample) / 16000, seconds, self._recognizer.device, rss))
+        self._send(("bench", job, len(sample) / 16000, seconds, self._recognizer.device, rss))
 
 
 def main(conn, models: str, device: str, log_path: str | None) -> None:

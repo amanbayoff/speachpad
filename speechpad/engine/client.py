@@ -14,6 +14,7 @@ from speechpad.engine.worker import main as engine_main
 from speechpad.i18n import tr
 
 log = logging.getLogger(__name__)
+SAVE_SECONDS = 15  # The longest time to wait for a recording that is being written.
 
 UNLOADED, LOADING, READY = "unloaded", "loading", "ready"
 
@@ -43,6 +44,7 @@ class Engine(QObject):
         self._generation = 0  # Messages of an engine that was already stopped are ignored.
         self._jobs: dict[int, tuple] = {}
         self._retried: set[int] = set()
+        self._unsaved = 0  # Recordings the engine is still writing after it gave the text.
         self._ids = itertools.count(1)
         self.state = UNLOADED
         self.device = ""
@@ -140,7 +142,8 @@ class Engine(QObject):
         process, conn = self._process, self._conn
         self._process = self._conn = None
         self._outbox.put(None)
-        process.join(0.3)
+        process.join(SAVE_SECONDS if self._unsaved else 0.3)
+        self._unsaved = 0
         if process.is_alive():
             process.kill()
             process.join(2)
@@ -196,10 +199,14 @@ class Engine(QObject):
             self._set_state(READY)
         elif kind in ("gpu_failed", "gone", "fatal"):
             self._restart(kind, data[0] if data else "")
+        elif kind == "saved":
+            self._unsaved = max(0, self._unsaved - 1)
         elif kind in ("progress", "partial"):
             getattr(self, kind).emit(*data)
         else:
-            self._jobs.pop(data[0], None)
+            request = self._jobs.pop(data[0], None)
+            if kind == "result" and request and request[-1] and data[1]:
+                self._unsaved += 1
             self._retried.discard(data[0])
             signal = {"error": self.failed}.get(kind) or getattr(self, kind)
             signal.emit(*(data[1:] if kind == "bench" else data))
