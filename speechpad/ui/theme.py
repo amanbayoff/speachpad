@@ -222,9 +222,9 @@ QHeaderView::section { background: @surface2; color: @muted; border: none; borde
     padding: 8px 10px; font-weight: 600; font-size: 12px; }
 #drop { background: @surface; border: 1px dashed @off; border-radius: 8px; }
 #drop[over="true"] { background: @accent2; border: 2px solid @accent; }
-#preview { color: @muted; font-size: 14px; }
+#preview { font-size: 14px; }
 #floating { background: @surface; border: 1px solid @edge; border-radius: 8px; }
-QPushButton#floatStop, QPushButton#floatCancel { border: none; border-radius: 4px; min-height: 30px; max-height: 30px;
+QPushButton#floatStop, QPushButton#floatCancel { border: none; border-radius: 15px; min-height: 30px; max-height: 30px;
     min-width: 36px; max-width: 36px; padding: 0; }
 QPushButton#floatStop { background: @accent; }
 QPushButton#floatStop:hover { background: @hover; }

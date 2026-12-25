@@ -8,6 +8,7 @@ from test_app import app, qt, say  # noqa: F401
 from speechpad.audio import RATE, Recorder
 from speechpad.engine import client, worker
 from speechpad.preview import MAX_CHARS, Preview
+from speechpad.ui.glass import Roll
 
 
 def record(seconds, value=0):
@@ -173,3 +174,15 @@ def test_worker_answers_with_words_and_positions():
     server._recognizer = types.SimpleNamespace(recognize=lambda *_: [word])
     server._handle(("preview", 7, bytes(RATE * 2), "uz", True))
     assert sent[0][:3] == ("partial", 7, [("salom", 2.5, 3.0)])
+
+
+def test_long_text_keeps_the_newest_words_on_screen(app):  # noqa: F811
+    roll = Roll(2)
+    roll.resize(440, 40)
+    text = " ".join(f"soz{number}" for number in range(120))
+    roll.setText(text)
+    assert len(roll.lines) > 2
+    assert roll.visible_lines()[-1].endswith("soz119")
+    assert " ".join(roll.lines) == text
+    roll.setText("")
+    assert roll.visible_lines() == []

@@ -23,6 +23,7 @@ from speechpad import APP_NAME, packs
 from speechpad.ui import theme
 from speechpad.ui.dialogs import NewsDialog, UpdateDialog
 from speechpad.ui.frame import Dialog, Framed
+from speechpad.ui.glass import Glass, Roll
 from speechpad.ui.pages import ConverterPage, FilesPage, HistoryPage, HomePage, StatsPage
 from speechpad.ui.settings_pages import (
     HOTKEY_MODES,
@@ -325,6 +326,7 @@ class Overlay(QWidget):
     """A small panel above all windows, in the middle of the lower edge. It never takes the keyboard focus."""
 
     MARGIN = 28
+    PANEL, NAME = QFrame, "floating"
 
     def __init__(self, title: str):
         flags = (
@@ -339,8 +341,8 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        panel = QFrame()
-        panel.setObjectName("floating")
+        panel = self.PANEL()
+        panel.setObjectName(self.NAME)
         outer.addWidget(panel)
         self.line = QHBoxLayout(panel)
 
@@ -408,6 +410,7 @@ class Floating(Overlay):
     """The indicator of a recording. It grows when there is a text to show while the person speaks."""
 
     SMALL, LARGE, LINES = (290, 52), 480, 2
+    PANEL, NAME = Glass, "glass"
 
     def __init__(self, app):
         super().__init__("SpeechPad: запись")
@@ -429,9 +432,7 @@ class Floating(Overlay):
         controls.addStretch(1)
         controls.addWidget(self.stop)
         controls.addWidget(self.cancel)
-        # The newest words are at the bottom; older lines leave through the upper edge.
-        self.preview = label("", "preview", wrap=True)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        self.preview = Roll(self.LINES)
         self.preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.preview.hide()
         column.addWidget(self.preview)
