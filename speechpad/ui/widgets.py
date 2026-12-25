@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from speechpad.i18n import tr
 from speechpad.ui import theme
 from speechpad.win import hotkey
 
@@ -261,7 +262,7 @@ class MicButton(QAbstractButton):
         super().__init__()
         self.setFixedSize(144, 144)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Начать или остановить запись")
+        self.setAccessibleName(tr("Начать или остановить запись"))
         self.recording = False
         self.level = 0.0
 
@@ -309,6 +310,7 @@ class HotkeyEdit(QLineEdit):
 
     def __init__(self, value: str):
         super().__init__(value)
+        self.setPlaceholderText(tr("Не задана"))
         self.setReadOnly(True)
         self.setFixedWidth(210)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -322,12 +324,13 @@ class HotkeyEdit(QLineEdit):
         if not self._listening:
             self._listening = True
             self.started()  # The old hotkey must not fire while a new one is chosen.
-            self.setText("Нажмите клавиши…")
+            self.setText(tr("Нажмите клавиши…"))
 
     def show_value(self, value: str) -> None:
         """Show a combination."""
         self.value = value
-        self.setText(value)
+        if not self._listening:
+            self.setText(value)
 
     def _stop(self) -> None:
         if self._listening:

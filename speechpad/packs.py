@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from speechpad import net
+from speechpad.i18n import tr
 from speechpad.paths import cuda_folder, models_folder
 
 log = logging.getLogger(__name__)
@@ -206,7 +207,7 @@ def install(pack: Pack, progress=lambda done, total: None, stop: threading.Event
                if (folder / (i.name + s)).exists())  # fmt: skip
     if shutil.disk_usage(folder).free < needed_space(pack) - have:
         gigabytes = needed_space(pack) / 2**30
-        raise net.DownloadError(f"Недостаточно места на диске: нужно {gigabytes:.1f} ГБ")
+        raise net.DownloadError(tr("Недостаточно места на диске: нужно {gigabytes:.1f} ГБ", gigabytes=gigabytes))
     before, unpacked = 0, _was_unpacked(pack)
     for item in pack.items:
         archive = folder / item.name
@@ -277,7 +278,9 @@ class Installer(QObject):
             self.failed.emit(pack.key, "")
         except Exception as error:
             log.exception("Pack %s was not installed", pack.key)
-            message = str(error) if isinstance(error, net.DownloadError) else f"Ошибка загрузки: {error}"
+            message = (
+                str(error) if isinstance(error, net.DownloadError) else tr("Ошибка загрузки: {error}", error=error)
+            )
             self.failed.emit(pack.key, message)
         else:
             self.finished.emit(pack.key)

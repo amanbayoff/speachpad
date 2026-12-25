@@ -108,7 +108,7 @@ def test_snippets_are_saved_and_restored(tmp_path):
 
 
 def test_page_adds_changes_and_deletes(app, monkeypatch):  # noqa: F811
-    from speechpad.ui import settings_pages
+    from speechpad.ui import list_pages
     from speechpad.ui.dialogs import EntryDialog
 
     answers, problems = [], []
@@ -122,7 +122,7 @@ def test_page_adds_changes_and_deletes(app, monkeypatch):  # noqa: F811
         return dialog.result()
 
     monkeypatch.setattr(EntryDialog, "exec", fill)
-    page = settings_pages.CommandsPage(app)
+    page = list_pages.CommandsPage(app)
     answers += [("manzil", ADDRESS), ("Манзил", "x"), ("nuqta", "x"), ("...", "x"), ("telefon", "")]
     answers += [("telefon", "x" * 5001), ("telefon", "+998\n00")]
     for _ in range(7):

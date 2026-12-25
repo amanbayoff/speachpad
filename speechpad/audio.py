@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from speechpad.i18n import tr
 from speechpad.paths import data_dir
 
 log = logging.getLogger(__name__)
@@ -133,7 +134,7 @@ class Recorder:
         except Exception as error:
             self._stream = None
             log.exception("Microphone failed")
-            raise MicrophoneError("Микрофон недоступен. Проверьте подключение и доступ в Windows.") from error
+            raise MicrophoneError(tr("Микрофон недоступен. Проверьте подключение и доступ в Windows.")) from error
 
     def _add(self, block: np.ndarray) -> None:
         self._blocks.append(block)

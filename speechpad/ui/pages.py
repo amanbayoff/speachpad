@@ -1,20 +1,19 @@
-"""Pages for everyday work: home, history, files, converter, statistics."""
+"""Pages for everyday work: home, history, converter, statistics."""
 
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QDate, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QDateEdit,
     QFileDialog,
-    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QMenu,
-    QProgressBar,
     QPushButton,
     QTextEdit,
     QToolTip,
@@ -23,14 +22,13 @@ from PySide6.QtWidgets import (
 )
 
 from speechpad import audio, export
-from speechpad.languages import LANGUAGES, guess_language
+from speechpad.i18n import tr
+from speechpad.languages import LANGUAGES
 from speechpad.text import translit
-from speechpad.text.commands import apply_dictionary
-from speechpad.text.pipeline import uzbek
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button
-from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, restyle, row
+from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, row
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +36,7 @@ STATUS = {
     "ready": ("Готов к записи", "green"),
     "recording": ("Запись", "red"),
     "working": ("Распознавание", "accent"),
+    "correcting": ("Исправление текста", "accent"),
     "loading": ("Загрузка модели", "amber"),
     "missing": ("Модель не загружена на компьютер", "red"),
 }
@@ -46,7 +45,7 @@ STATUS = {
 def when(moment: datetime) -> str:
     """Format a date the way people say it."""
     days = (date.today() - moment.date()).days
-    day = {0: "Сегодня", 1: "Вчера"}.get(days, f"{moment:%d.%m.%Y}")
+    day = {0: tr("Сегодня"), 1: tr("Вчера")}.get(days, f"{moment:%d.%m.%Y}")
     return f"{day}, {moment:%H:%M}"
 
 
@@ -59,12 +58,12 @@ class HomePage(Page):
     """The record button and the last result."""
 
     def __init__(self, app):
-        super().__init__("Главная")
+        super().__init__(tr("Главная"))
         self.app = app
         self.dot = label("●")
         self.status = label("", "muted")
         self.language = Choice([], None, self._language, width=170)
-        self.language.setAccessibleName("Язык распознавания")
+        self.language.setAccessibleName(tr("Язык распознавания"))
         self.head.addWidget(self.language)
         self.body.addLayout(row(self.dot, self.status, None, spacing=6))
         self.body.addSpacing(8)
@@ -83,17 +82,17 @@ class HomePage(Page):
         self.text = QTextEdit(readOnly=True)
         self.text.setObjectName("plain")
         self.text.document().setDocumentMargin(0)
-        self.text.setPlaceholderText("Здесь появится распознанный текст")
+        self.text.setPlaceholderText(tr("Здесь появится распознанный текст"))
         self.text.setMinimumHeight(90)
-        self.undo = button("Отменить последнее", app.undo)
-        self.copy = button("Копировать", app.copy_last, primary=True)
-        self.teach = button("В словарь…", self._teach)
-        self.teach.setToolTip("Выделите неправильно распознанное слово и нажмите сюда")
-        card.add(row(label("Последний результат", "cardTitle"), None, self.time), self.text)
+        self.undo = button(tr("Отменить последнее"), app.undo)
+        self.copy = button(tr("Копировать"), app.copy_last, primary=True)
+        self.teach = button(tr("В словарь…"), self._teach)
+        self.teach.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
+        card.add(row(label(tr("Последний результат"), "cardTitle"), None, self.time), self.text)
         card.add(row(self.copy, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
         self.model = label("", "ok")
-        self.body.addLayout(row(label("Состояние модели", "muted"), None, self.model))
+        self.body.addLayout(row(label(tr("Состояние модели"), "muted"), None, self.model))
         app.status_changed.connect(self._status)
         app.result_ready.connect(self._result)
         app.history_changed.connect(self._result)
@@ -103,9 +102,9 @@ class HomePage(Page):
     def refresh(self) -> None:
         """Show the settings."""
         settings = self.app.settings
-        items = [("auto", "Авто"), *((c, LANGUAGES[c]) for c in LANGUAGES if c in settings["languages"])]
+        items = [("auto", tr("Авто")), *((c, tr(LANGUAGES[c])) for c in LANGUAGES if c in settings["languages"])]
         self.language.fill(items, "auto" if settings["auto_language"] else settings["language"])
-        self.device.setText("Микрофон: " + (settings["microphone"] or "по умолчанию"))
+        self.device.setText(tr("Микрофон: ") + (settings["microphone"] or tr("по умолчанию")))
         self._status()
 
     def _language(self, code: str) -> None:
@@ -116,7 +115,7 @@ class HomePage(Page):
 
     def _status(self) -> None:
         app, state = self.app, self.app.status
-        text, color = STATUS[state]
+        text, color = tr(STATUS[state][0]), STATUS[state][1]
         if state == "recording":
             seconds = int(app.recorder.seconds)
             text += f" {seconds // 60:02}:{seconds % 60:02}"
@@ -125,20 +124,20 @@ class HomePage(Page):
         self.mic.show_state(app.recording, app.recorder.level)
         key, hold = app.settings["hotkey"], app.settings["hotkey_mode"] == "hold"
         if app.recording:
-            escape = ". Esc — отменить" if app.settings["escape_cancels"] else ""
-            self.hint.setText("Говорите. Нажмите ещё раз, чтобы остановить" + escape)
+            escape = tr(". Esc — отменить") if app.settings["escape_cancels"] else ""
+            self.hint.setText(tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape)
         else:
-            self.hint.setText(f"Нажмите, чтобы начать запись, или удерживайте {key}" if hold else
-                              f"Нажмите, чтобы начать запись ({key})")  # fmt: skip
+            self.hint.setText(tr("Нажмите, чтобы начать запись, или удерживайте {key}", key=key) if hold else
+                              tr("Нажмите, чтобы начать запись ({key})", key=key))  # fmt: skip
         if state == "missing":
-            self.hint.setText("Сначала загрузите модель распознавания")
-        device = {"gpu": "видеокарта", "cpu": "процессор"}.get(app.engine.device, "")
+            self.hint.setText(tr("Сначала загрузите модель распознавания"))
+        device = {"gpu": tr("видеокарта"), "cpu": tr("процессор")}.get(app.engine.device, "")
         texts = {
-            "ready": f"Загружена в память ({device})",
-            "loading": "Загружается…",
-            "unloaded": "Не в памяти, загрузится при записи",
+            "ready": tr("Загружена в память ({device})", device=device),
+            "loading": tr("Загружается…"),
+            "unloaded": tr("Не в памяти, загрузится при записи"),
         }
-        self.model.setText(texts[app.engine.state] if state != "missing" else "Не загружена на компьютер")
+        self.model.setText(texts[app.engine.state] if state != "missing" else tr("Не загружена на компьютер"))
         self.undo.setEnabled(app.can_undo)
         self.copy.setEnabled(bool(app.last.text))
         self.teach.setEnabled(bool(app.last.text))
@@ -157,25 +156,52 @@ class HistoryPage(Page):
     """Saved texts and recordings."""
 
     PAGE = 50
+    DATES = "dates"  # The period between two dates that the person chooses.
 
     def __init__(self, app):
-        super().__init__("История")
+        super().__init__(tr("История"))
         self.app = app
-        self.query = QLineEdit(placeholderText="Поиск по тексту…", clearButtonEnabled=True)
+        self.query = QLineEdit(placeholderText=tr("Поиск по тексту…"), clearButtonEnabled=True)
         self._delay = QTimer(self, singleShot=True, interval=200, timeout=self.reload)
         self.query.textChanged.connect(lambda _: self._delay.start())
-        periods = [(None, "Все даты"), (0, "Сегодня"), (6, "За 7 дней"), (29, "За 30 дней")]
-        self.period = Choice(periods, None, lambda _: self.reload(), width=150)
+        periods = [
+            (None, tr("Все даты")),
+            (0, tr("Сегодня")),
+            (6, tr("За 7 дней")),
+            (29, tr("За 30 дней")),
+            (self.DATES, tr("Выбрать даты…")),
+        ]
+        self.period = Choice(periods, None, self._period, width=150)
+        self.period.setAccessibleName(tr("Период"))
+        self.language = Choice([("", tr("Все языки"))], "", lambda _: self.reload(), width=150)
+        self.language.setAccessibleName(tr("Язык"))
+        self.save = button(tr("Сохранить…"), self._save)
+        self.save.setToolTip(tr("Сохранить найденные записи в файл TXT или CSV"))
         self.clear = clear_button(app, self)
-        self.body.addLayout(row(self.query, self.period, self.clear))
+        self.body.addLayout(row(self.query, self.period, self.language))
+        today = QDate.currentDate()
+        self.since, self.until = (
+            QDateEdit(day, calendarPopup=True, displayFormat="dd.MM.yyyy", maximumDate=today)
+            for day in (today.addDays(-6), today)
+        )
+        for field, title in ((self.since, tr("С даты")), (self.until, tr("По дату"))):
+            field.setAccessibleName(title)
+            field.dateChanged.connect(lambda _: self._delay.start())
+        self.dates = QWidget()
+        line = row(label(tr("С даты"), "muted"), self.since, label(tr("По дату"), "muted"), self.until, None)
+        line.setContentsMargins(0, 0, 0, 0)
+        self.dates.setLayout(line)
+        self.dates.hide()
+        self.body.addWidget(self.dates)
+        self.body.addLayout(row(None, self.save, self.clear))
         self.list = QVBoxLayout()
         self.list.setSpacing(10)
         self.body.addLayout(self.list)
-        self.more = button("Показать ещё", self._more)
+        self.more = button(tr("Показать ещё"), self._more)
         self.body.addWidget(self.more, 0, Qt.AlignmentFlag.AlignHCenter)
         self.body.addStretch(1)
         self.limit = self.PAGE
-        app.history_changed.connect(lambda: self.isVisible() and self.reload())
+        app.history_changed.connect(self._changed)
 
     def shown(self) -> None:
         """Load the rows only when somebody looks at them."""
@@ -197,43 +223,80 @@ class HistoryPage(Page):
         self.limit += self.PAGE
         self.reload()
 
+    def _changed(self) -> None:
+        if self.isVisible():
+            self.reload()
+
+    def _period(self, value) -> None:
+        self.dates.setVisible(value == self.DATES)
+        self.reload()
+
+    def _search(self, limit: int) -> list:
+        days, since, until = self.period.currentData(), None, None
+        if days == self.DATES:
+            since, until = sorted(field.date().toPython() for field in (self.since, self.until))
+        elif days is not None:
+            since = date.today() - timedelta(days=days)
+        return self.app.history.search(
+            self.query.text().strip(), since, limit, until, self.language.currentData() or ""
+        )
+
+    def _save(self) -> None:
+        name = str(Path.home() / f"SpeechPad-{date.today():%Y-%m-%d}.txt")
+        path, kind = QFileDialog.getSaveFileName(self, tr("Сохранить"), name, "TXT (*.txt);;CSV (*.csv)")
+        if not path:
+            return
+        if Path(path).suffix.lower() not in (".txt", ".csv"):
+            path += ".csv" if "csv" in kind else ".txt"
+        rows = [
+            (row["at"].replace("T", " "), tr(LANGUAGES.get(row["lang"], row["lang"])), row["text"])
+            for row in reversed(self._search(-1))
+        ]
+        try:
+            export.save_history(path, rows, [tr("Дата"), tr("Язык"), tr("Текст")])
+        except OSError as error:
+            self.app.notice.emit(tr("Файл не сохранён: {reason}", reason=error.strerror), "error")
+        else:
+            self.app.notice.emit(tr("Сохранено записей: {count}", count=len(rows)), "info")
+
     def reload(self) -> None:
         """Show the rows that match."""
         self._clear()
-        days = self.period.currentData()
-        since = None if days is None else date.today() - timedelta(days=days)
-        rows = self.app.history.search(self.query.text().strip(), since, self.limit)
+        present = [(code, tr(LANGUAGES.get(code, code))) for code in self.app.history.languages()]
+        self.language.fill([("", tr("Все языки")), *present], self.language.currentData())
+        rows = self._search(self.limit)
         for entry in rows:
             self.list.addWidget(self._card(entry))
         if not rows:
-            self.list.addWidget(label("Записей нет", "muted"))
+            self.list.addWidget(label(tr("Записей нет"), "muted"))
         self.more.setVisible(len(rows) == self.limit)
+        self.save.setEnabled(bool(rows))
         self.clear.setEnabled(bool(rows) or any(self.app.history.size()))
 
     def _card(self, entry) -> Card:
         card = Card()
         card.setProperty("hover", True)
-        pill = label(LANGUAGES.get(entry["lang"], entry["lang"]), "pill")
+        pill = label(tr(LANGUAGES.get(entry["lang"], entry["lang"])), "pill")
         text = label(entry["text"], wrap=True)
         text.setTextFormat(Qt.TextFormat.PlainText)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         card.add(row(label(when(datetime.fromisoformat(entry["at"])), "cardTitle"), None, pill), text)
         path = self.app.history.audio_path(entry)
-        play = button("Аудио", lambda: self._play(path))
+        play = button(tr("Аудио"), lambda: self._play(path))
         play.setIcon(theme.icon("play", filled=True, size=14))
         play.setEnabled(path is not None)
-        copy = button("Копировать", lambda: QGuiApplication.clipboard().setText(entry["text"]))
-        word = button("В словарь…", lambda: teach(self.app, self, entry["id"], text.selectedText()))
+        copy = button(tr("Копировать"), lambda: QGuiApplication.clipboard().setText(entry["text"]))
+        word = button(tr("В словарь…"), lambda: teach(self.app, self, entry["id"], text.selectedText()))
         word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
-        word.setToolTip("Выделите неправильно распознанное слово и нажмите сюда")
-        again = button("Распознать заново  ▾", lambda: self._choose_language(again, entry["id"]))
+        word.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
+        again = button(tr("Распознать заново  ▾"), lambda: self._choose_language(again, entry["id"]))
         if entry["id"] in self.app.redoing:
-            again.setText("Распознаётся…")
+            again.setText(tr("Распознаётся…"))
             again.setEnabled(False)
         elif path is None:
             again.setEnabled(False)
-            again.setToolTip("Аудио этой записи не сохранено")
-        delete = button("Удалить", lambda: self._delete(entry["id"]))
+            again.setToolTip(tr("Аудио этой записи не сохранено"))
+        delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
         card.add(row(play, copy, word, again, None, delete))
         return card
 
@@ -242,10 +305,10 @@ class HistoryPage(Page):
         enabled = self.app.settings["languages"]
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.addAction("Авто (отмеченные языки)", lambda: self.app.recognise_again(row_id, "auto"))
+        menu.addAction(tr("Авто (отмеченные языки)"), lambda: self.app.recognise_again(row_id, "auto"))
         menu.addSeparator()
         for code in sorted(LANGUAGES, key=lambda c: c not in enabled):
-            menu.addAction(LANGUAGES[code], lambda c=code: self.app.recognise_again(row_id, c))
+            menu.addAction(tr(LANGUAGES[code]), lambda c=code: self.app.recognise_again(row_id, c))
         menu.popup(place.mapToGlobal(place.rect().bottomLeft()))
 
     def _play(self, path: Path) -> None:
@@ -253,185 +316,15 @@ class HistoryPage(Page):
             audio.play(path)
         except Exception:
             log.exception("Playback failed")
-            self.app.notice.emit("Не удалось воспроизвести запись", "error")
+            self.app.notice.emit(tr("Не удалось воспроизвести запись"), "error")
 
     def _delete(self, row_id: int) -> None:
-        if confirm(self, "Удалить запись?", "Текст и аудио будут удалены без возможности вернуть их.", "Удалить"):
+        if confirm(
+            self, tr("Удалить запись?"), tr("Текст и аудио будут удалены без возможности вернуть их."), tr("Удалить")
+        ):
             audio.stop_playing()
             self.app.history.delete(row_id)
             self.reload()
-
-
-class DropZone(QFrame):
-    """The area for a dragged file."""
-
-    def __init__(self, opened):
-        super().__init__()
-        self.setObjectName("drop")
-        self.setAcceptDrops(True)
-        self.setMinimumHeight(150)
-        self._opened = opened
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        picture = label()
-        picture.setPixmap(theme.icon_pixmap("upload", theme.colors["accent"], 30))
-        for widget in (
-            picture,
-            label("Перетащите аудио- или видеофайл сюда", "cardTitle"),
-            label("или", "muted"),
-            button("Выбрать файл", self._choose),
-        ):
-            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
-
-    def _choose(self) -> None:
-        kinds = "*.mp3 *.wav *.m4a *.ogg *.opus *.flac *.aac *.wma *.amr *.mp4 *.mkv *.avi *.mov *.webm *.wmv *.3gp"
-        path, _ = QFileDialog.getOpenFileName(self, "Выберите файл", "", f"Аудио и видео ({kinds});;Все файлы (*)")
-        if path:
-            self._opened(path)
-
-    def dragEnterEvent(self, event) -> None:  # noqa: N802
-        """Accept one local file."""
-        urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].isLocalFile():
-            event.acceptProposedAction()
-            restyle(self, over=True)
-
-    def dragLeaveEvent(self, _event) -> None:  # noqa: N802
-        """Restore the border."""
-        restyle(self, over=False)
-
-    def dropEvent(self, event) -> None:  # noqa: N802
-        """Open the file."""
-        restyle(self, over=False)
-        self._opened(event.mimeData().urls()[0].toLocalFile())
-
-
-class FilesPage(Page):
-    """Text from audio and video files."""
-
-    def __init__(self, app):
-        super().__init__("Распознавание файлов")
-        self.app = app
-        self.job = 0
-        self.words: list = []
-        self.path = Path()
-        self._position = 0.0
-        self.drop = DropZone(self.open)
-        self.body.addWidget(self.drop)
-        self.card = Card()
-        self.name = label("", "cardTitle")
-        self.state = label("", "ok")
-        self.bar = QProgressBar(textVisible=False, maximum=1000)
-        self.times = label("", "muted")
-        self.stop = button("Остановить", lambda: app.engine.cancel(self.job))
-        self.card.add(row(self.name, None, self.state), self.bar, row(self.times, None, self.stop))
-        self.card.hide()
-        self.body.addWidget(self.card)
-        result = Card("Результат")
-        self.text = QTextEdit(placeholderText="Текст появится здесь. Его можно исправить перед сохранением.")
-        self.text.setMinimumHeight(150)
-        self.saves = [button(f"Экспорт {k}", lambda k=k: self._save(k), k == "TXT") for k in ("TXT", "DOCX", "SRT")]
-        for save in self.saves:
-            save.setEnabled(False)
-        result.add(self.text, row(*self.saves, None))
-        self.body.addWidget(result, 1)
-        app.engine.progress.connect(self._progress)
-        app.engine.file_done.connect(self._done)
-        app.engine.failed.connect(self._failed)
-        app.engine.cancelled.connect(self._cancelled)
-
-    def open(self, path: str) -> None:
-        """Start with a file."""
-        if self.job:
-            self.app.notice.emit("Дождитесь окончания или остановите текущий файл", "info")
-            return
-        if not self.app.engine.model_ready:
-            self.app.model_needed.emit()
-            return
-        self.path, self.words, self._position = Path(path), [], 0.0
-        self.text.clear()
-        for save in self.saves:
-            save.setEnabled(False)
-        self.name.setText(self.path.name)
-        self._show("Распознавание", "ok")
-        self.bar.setMaximum(0)
-        self.times.setText("")
-        self.stop.setEnabled(True)
-        self.card.show()
-        self.app.load_model()
-        self.job = self.app.engine.transcribe(path, self.app.language_code(), self.app.settings["output"] == "e2e")
-
-    def _show(self, text: str, style: str) -> None:
-        self.state.setObjectName(style)
-        self.state.setText(text)
-        restyle(self.state)
-
-    def _finish(self, text: str) -> str:
-        settings = self.app.settings
-        text = apply_dictionary(text, settings["dictionary"])
-        is_uzbek = guess_language(text, settings["languages"]) == "uz"
-        return uzbek(text, settings["uz_alphabet"]) if is_uzbek else text
-
-    def _progress(self, job: int, position: float, total: float, text: str) -> None:
-        if job != self.job:
-            return
-        if position < self._position:  # The engine was restarted and began again.
-            self.text.clear()
-        self._position = position
-        clock = lambda s: f"{int(s) // 60:02}:{int(s) % 60:02}"  # noqa: E731
-        if total:
-            self.bar.setMaximum(1000)
-            self.bar.setValue(round(1000 * min(1, position / total)))
-            self.times.setText(f"{min(100, round(100 * position / total))} % · {clock(position)} из {clock(total)}")
-        else:
-            self.times.setText(clock(position))
-        if text:
-            self.text.append(self._finish(text))
-
-    def _done(self, job: int, words: list, seconds: float) -> None:
-        if job != self.job:
-            return
-        self._progress(job, seconds, seconds, "")
-        self.job, self.words = 0, words
-        self._show("Готово" if words else "Речь не найдена", "ok" if words else "error")
-        self.bar.setMaximum(1000)
-        self.bar.setValue(1000)
-        self.stop.setEnabled(False)
-        for save in self.saves:
-            save.setEnabled(bool(words))
-
-    def _failed(self, job: int, message: str) -> None:
-        if job == self.job:
-            log.warning("File failed: %s", message)
-            known = message.startswith("В файле")
-            self._end(message if known else "Не удалось прочитать файл", "error")
-
-    def _cancelled(self, job: int) -> None:
-        if job == self.job:
-            self._end("Остановлено", "muted")
-
-    def _end(self, text: str, style: str) -> None:
-        self.job = 0
-        self._show(text, style)
-        self.bar.setMaximum(1000)
-        self.bar.setValue(0)
-        self.stop.setEnabled(False)
-
-    def _save(self, kind: str) -> None:
-        suffix = kind.lower()
-        start = str(self.path.with_suffix(f".{suffix}"))
-        path, _ = QFileDialog.getSaveFileName(self, "Сохранить", start, f"{kind} (*.{suffix})")
-        if not path:
-            return
-        cues = [(s, e, self._finish(t)) for s, e, t in export.make_cues(self.words)] if kind == "SRT" else []
-        try:
-            export.save(
-                path if path.lower().endswith(f".{suffix}") else f"{path}.{suffix}", self.text.toPlainText(), cues
-            )
-        except OSError as error:
-            self.app.notice.emit(f"Файл не сохранён: {error.strerror}", "error")
-        else:
-            self.app.notice.emit("Файл сохранён", "info")
 
 
 class ConverterPage(Page):
@@ -443,12 +336,12 @@ class ConverterPage(Page):
     }
 
     def __init__(self, app):
-        super().__init__("Конвертер письменности")
+        super().__init__(tr("Конвертер письменности"))
         self.app = app
         self.mode, self.back = "cyrillic", False
         group = QButtonGroup(self)
         chips = []
-        for key, text in (("cyrillic", "Латиница ↔ Кириллица"), ("new", "Старая ↔ Новая латиница")):
+        for key, text in (("cyrillic", tr("Латиница ↔ Кириллица")), ("new", tr("Старая ↔ Новая латиница"))):
             chip = QPushButton(text, checkable=True, checked=key == self.mode)
             chip.setObjectName("chip")
             chip.clicked.connect(lambda _, k=key: self._set_mode(k))
@@ -456,27 +349,27 @@ class ConverterPage(Page):
             chips.append(chip)
         self.body.addLayout(row(*chips, None))
         self.source = QTextEdit(placeholderText="Matnni shu yerga kiriting…", acceptRichText=False)
-        self.target = QTextEdit(placeholderText="Текст появится здесь…", readOnly=True)
+        self.target = QTextEdit(placeholderText=tr("Текст появится здесь…"), readOnly=True)
         self.names = [label("", "muted"), label("", "muted")]
         grid = QGridLayout()
         grid.setSpacing(12)
-        for column, (title, field) in enumerate((("Исходный текст", self.source), ("Результат", self.target))):
+        for column, (title, field) in enumerate(((tr("Исходный текст"), self.source), (tr("Результат"), self.target))):
             field.setMinimumHeight(260)
             grid.addLayout(row(label(title, "cardTitle"), None, self.names[column]), 0, column)
             grid.addWidget(field, 1, column)
             grid.setColumnStretch(column, 1)
         self.body.addLayout(grid, 1)
-        self.convert = button("Преобразовать  →", self._convert, primary=True)
+        self.convert = button(tr("Преобразовать  →"), self._convert, primary=True)
         self.convert.setEnabled(False)
         self.source.textChanged.connect(lambda: self.convert.setEnabled(bool(self.source.toPlainText().strip())))
-        copy = button("Копировать", lambda: QGuiApplication.clipboard().setText(self.target.toPlainText()))
-        self.body.addLayout(row(None, self.convert, button("⇄ Поменять местами", self._swap), copy, None))
+        copy = button(tr("Копировать"), lambda: QGuiApplication.clipboard().setText(self.target.toPlainText()))
+        self.body.addLayout(row(None, self.convert, button(tr("⇄ Поменять местами"), self._swap), copy, None))
         self._names()
 
     def _names(self) -> None:
         pair = self.MODES[self.mode][:2]
         for name, text in zip(self.names, pair[::-1] if self.back else pair, strict=True):
-            name.setText(text)
+            name.setText(tr(text))
 
     def _set_mode(self, mode: str) -> None:
         self.mode, self.back = mode, False
@@ -529,7 +422,11 @@ class Bars(QWidget):
             painter.drawRoundedRect(bar, min(4.0, width / 3), min(4.0, height / 2))
             painter.setPen(QColor(theme.colors["muted"]))
             if not many or index % 5 == len(self.data) % 5:
-                name = f"{day:%d.%m}" if many else ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")[day.weekday()]
+                name = (
+                    f"{day:%d.%m}"
+                    if many
+                    else (tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Вс"))[day.weekday()]
+                )
                 area = slot.adjusted(-20, slot.height() - 22, 20, 0)
                 painter.drawText(area, Qt.AlignmentFlag.AlignCenter, name)
             if count and not many:
@@ -542,32 +439,40 @@ class Bars(QWidget):
         index = int(event.position().x() / self.width() * len(self.data)) if self.data else -1
         if 0 <= index < len(self.data):
             day, count = self.data[index]
-            QToolTip.showText(event.globalPosition().toPoint(), f"{day:%d.%m.%Y}: {spaced(count)} слов", self)
+            QToolTip.showText(
+                event.globalPosition().toPoint(),
+                tr("{day:%d.%m.%Y}: {spaced} слов", day=day, spaced=spaced(count)),
+                self,
+            )
 
 
 class StatsPage(Page):
     """How much was dictated."""
 
     def __init__(self, app):
-        super().__init__("Статистика")
+        super().__init__(tr("Статистика"))
         self.app = app
         cards = QHBoxLayout()
         cards.setSpacing(12)
         self.numbers = []
-        for title in ("За сегодня", "За неделю", "Всего"):
+        for title in (tr("За сегодня"), tr("За неделю"), tr("Всего")):
             card = Card(spacing=2)
             number = label("0", "big")
-            card.add(label(title, "muted"), number, label("слов", "muted"))
+            card.add(label(title, "muted"), number, label(tr("слов"), "muted"))
             self.numbers.append(number)
             cards.addWidget(card, 1)
         self.body.addLayout(cards)
         card = Card()
-        self.period = Choice([(7, "За неделю"), (30, "За месяц")], 7, lambda _: self.shown(), width=130)
+        self.period = Choice([(7, tr("За неделю")), (30, tr("За месяц"))], 7, lambda _: self.shown(), width=130)
         self.bars = Bars()
-        card.add(row(label("Количество слов", "cardTitle"), None, self.period), self.bars)
+        card.add(row(label(tr("Количество слов"), "cardTitle"), None, self.period), self.bars)
         self.body.addWidget(card)
         self.body.addStretch(1)
-        app.history_changed.connect(lambda: self.isVisible() and self.shown())
+        app.history_changed.connect(self._changed)
+
+    def _changed(self) -> None:
+        if self.isVisible():
+            self.shown()
 
     def shown(self) -> None:
         """Count again."""

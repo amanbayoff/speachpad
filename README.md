@@ -1,7 +1,7 @@
 # SpeechPad
 
 Windows 11 uchun oflayn diktovka: tugmani bosasiz, gapirasiz, yana bosasiz — matn kursor turgan joyga yoziladi.
-Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan tashqariga chiqmaydi.
+Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan tashqariga chiqmaydi. Interfeys rus, o'zbek va qozoq tilida; quyida bo'limlar ruscha nomi bilan yozilgan.
 
 ## O'rnatish
 
@@ -31,18 +31,26 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 | Nima | Qanday |
 |---|---|
-| Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma va usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
+| Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma **Настройки → Горячие клавиши** bo'limida, usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
+| Boshqa tilda yozish | **Горячие клавиши → Вторая клавиша записи**: masalan, asosiy tugma o'zbekcha, ikkinchisi ruscha |
+| Oxirgi matnni yana qo'yish | **Горячие клавиши → Повторная вставка** ga tugma tanlang |
+| Interfeys tili (rus, o'zbek lotin/kirill, qozoq) | **Настройки → Вид и запуск → Язык интерфейса** |
+| Har dasturga alohida sozlama | **Настройки → Профили программ**: til, matn turi, o'zbek yozuvi va qo'yish usuli (`Ctrl+V` yoki `Ctrl+Shift+V`) |
+| Gapirayotganda musiqani pasaytirish | **Настройки → Микрофон и звук → Приглушать звук компьютера** |
+| «Eee», «ну», «короче» ni olib tashlash | **Настройки → Языки и текст → Слова-паразиты**. Ro'yxatni o'zgartirsa bo'ladi |
 | Yozishni bekor qilish | yozish paytida `Esc`: matn hech qayerga yozilmaydi |
 | Gapirayotganda matnni ko'rish | yozish panelida kulrang qoralama chiqadi va o'zgarib turadi. Kursor turgan joyga faqat yakuniy matn yoziladi. **Настройки → Диктовка → Текст во время речи** da o'chiriladi |
 | Yangi qator, nuqta, vergul | gap ichida ayting: "yangi qator", "nuqta", "vergul" / «новая строка», «точка» / «жаңа жол», «нүкте» |
 | Oxirgi matnni o'chirish | alohida ayting: "o'chir" / «удали» / «өшір», yoki **Отменить последнее** |
 | O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Настройки → Языки и текст** |
 | Ism va atamalar | matndagi xato so'zni belgilab, **В словарь** ni bosing. Hammasi: **Настройки → Команды и словарь** |
-| Uzun matnni qisqa so'z bilan yozish | **Настройки → Команды и словарь → Фрагменты** da "manzil" so'ziga to'liq manzilingizni yozib qo'ying. Keyin faqat "manzil" deb ayting. Gap ichida aytilsa, oddiy so'z bo'lib qoladi |
+| Uzun matnni qisqa so'z bilan yozish | **Настройки → Команды и словарь → Фрагменты** da "manzil" so'ziga to'liq manzilingizni yozib qo'ying. Keyin faqat "manzil" deb ayting. Gap ichida aytilsa, oddiy so'z bo'lib qoladi. **Подставлять дату…** yoqilsa, matndagi `{{sana}}`, `{{vaqt}}` va `{{bufer}}` o'rniga sana, vaqt va nusxalangan matn yoziladi |
+| Lug'atni faylga saqlash va yuklash | **Команды и словарь → Личный словарь**: TXT (`qanday taniladi = qanday yoziladi`) yoki CSV |
 | Boshqa tilda qayta tanish | **История → Распознать заново** |
+| Tarixni saralash va saqlash | **История**: til va sana bo'yicha tanlang, **Сохранить…** TXT yoki CSV qiladi |
 | Tarixni tozalash | **История → Очистить историю** |
 | Windows bilan birga ochilishi | **Настройки → Вид и запуск** |
-| Audio yoki videodan matn | **Файлы** bo'limiga faylni tashlang, TXT, DOCX yoki SRT qilib saqlang |
+| Audio yoki videodan matn | **Файлы** bo'limiga bir yoki bir nechta faylni tashlang. So'zni bossangiz, o'sha joydan eshitiladi. TXT (vaqti bilan ham), DOCX, Markdown, SRT yoki VTT qilib saqlang |
 | Xotirani bo'shatish | **Настройки → Модели и память → Освободить**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
 
 Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
@@ -50,6 +58,10 @@ Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgi
 ### Videokarta (ixtiyoriy)
 
 NVIDIA kartasi bo'lsa, birinchi ochilishda yoki **Настройки → Модели и память** bo'limida uning modelini (≈3,1 GB) yuklash mumkin. Protsessor modeli shart emas, bittasi yetarli. Ikkalasi ham bo'lsa, videokarta xato berganda dastur o'zi protsessorga o'tadi. O'lchovda ikki modelning aniqligi bir xil chiqdi.
+
+### SI tuzatishi (ixtiyoriy)
+
+**Настройки → Исправление ИИ** odatda o'chiq, usiz dastur hech qayerga matn yubormaydi. Yoqilsa, har bir diktovka matni siz tanlagan xizmatga boradi va xatolari tuzatilib qaytadi: kompyuteringizdagi [Ollama](https://ollama.com) (bepul, matn kompyuterda qoladi) yoki o'z API kalitingiz bilan internetdagi OpenAI'ga mos xizmat (pullik, matningizni ko'radi). Kalit Windows'ning hisob ma'lumotlari menejerida saqlanadi. Xizmat javob bermasa, oddiy matn qo'yiladi.
 
 ### Yangilanish
 

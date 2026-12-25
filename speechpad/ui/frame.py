@@ -12,6 +12,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from speechpad.i18n import tr
 from speechpad.ui import theme
 
 WINDOWS = sys.platform == "win32"
@@ -95,10 +96,10 @@ class TitleBar(QWidget):
         self.buttons = []
         if resizable:
             self.buttons += [
-                CaptionButton("minimize", "Свернуть", window.showMinimized, height),
-                CaptionButton("maximize", "Развернуть", self.toggle_maximized, height),
+                CaptionButton("minimize", tr("Свернуть"), window.showMinimized, height),
+                CaptionButton("maximize", tr("Развернуть"), self.toggle_maximized, height),
             ]
-        self.buttons.append(CaptionButton("close", "Закрыть", window.close, height))
+        self.buttons.append(CaptionButton("close", tr("Закрыть"), window.close, height))
         for item in self.buttons:
             layout.addWidget(item)
         self._resizable = resizable
@@ -112,7 +113,7 @@ class TitleBar(QWidget):
         """Follow the activation and the size of the window."""
         for item in self.buttons:
             if item.kind == "maximize":
-                item.setAccessibleName("Восстановить" if self.window().isMaximized() else "Развернуть")
+                item.setAccessibleName(tr("Восстановить") if self.window().isMaximized() else tr("Развернуть"))
                 item.setToolTip(item.accessibleName())
             item.update()
 

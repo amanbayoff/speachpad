@@ -61,8 +61,15 @@ def test_export(tmp_path):
     assert all(
         e - s <= export.MAX_CUE_SECONDS and len(t) <= export.MAX_CUE_LETTERS for s, e, t in export.make_cues(long)
     )
-    for name in ("a.docx", "a.srt", "a.txt"):
-        export.save(str(tmp_path / name), "Ў <b> & \x01\nikki", cues)
-    document = zipfile.ZipFile(tmp_path / "a.docx").read("word/document.xml").decode()
+    lines = [[("Ў", 0.0, 0.5), ("<b>", 0.5, 1.0), ("&", 1.0, 1.5), ("\x01", 1.5, 2.0)], [("ikki", 3725.0, 3726.0)]]
+    for kind, (_, suffix) in export.KINDS.items():
+        export.save(str(tmp_path / f"{kind}.{suffix}"), kind, lines, "my_file.mp3")
+    document = zipfile.ZipFile(tmp_path / "docx.docx").read("word/document.xml").decode()
     assert "Ў &lt;b&gt; &amp; <" in document
     assert document.count("<w:p>") == 2
+    text = {p.stem: p.read_text(encoding="utf-8-sig") for p in tmp_path.iterdir() if p.suffix != ".docx"}
+    assert text["txt"] == "Ў <b> & \x01\nikki"
+    assert text["txt_time"].splitlines() == ["[00:00] Ў <b> & \x01", "[1:02:05] ikki"]
+    assert text["md"].startswith("# my\\_file.mp3\n\n**[00:00]** Ў \\<b\\> &")
+    assert text["vtt"].startswith("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nЎ &lt;b&gt; &amp;")
+    assert (tmp_path / "vtt.vtt").read_bytes().startswith(b"WEBVTT")

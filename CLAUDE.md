@@ -24,7 +24,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 - Sinalmagan narsani "ishlaydi" dema. Nima sinalgan va nima sinalmaganini ajratib yoz.
 - Xato chiqsa: oxirgi ishlagan commit bilan solishtir, sababini aniqla, keyin tuzat. 3 urinishda tuzalmasa, to'xtab ayt. Tarixni o'chirma, kerak bo'lsa `git revert`.
 - Model, katta fayllar, token, parol va foydalanuvchining ovoz yozuvlari git'ga qo'shilmaydi. Repo ochiq: shaxsiy ma'lumot yozma.
-- Dastur interfeysi va changelog ruscha, kod va izohlar inglizcha, README o'zbekcha.
+- Dastur interfeysi rus, o'zbek va qozoq tilida, changelog ruscha, kod va izohlar inglizcha, README o'zbekcha.
 - Optimizatsiya muhim: bo'sh turganda CPU 0 %, ortiqcha kutubxona yo'q. PyTorch qo'shilmaydi.
 - Uchta installer bor: `-setup` (modelsiz, uni dastur o'zi yuklaydi), `-offline-CPU` va `-offline-NVIDIA` (model ichida, internetsiz kompyuterlar uchun). Hammasi bitta `packaging/setup.iss` dan yig'iladi, dastur bir xil. Yangilanish hammasida delta bo'lib qoladi va modelga tegmaydi.
 
@@ -42,8 +42,10 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 - `speechpad/app.py`: boshqaruvchi (yozish, natija, xotira, sozlamalar). `speechpad/__main__.py`: ishga tushish, bitta nusxa.
 - `speechpad/engine/`: model alohida jarayonda (`client.py` dastur tomoni, `worker.py` jarayon ichi, `asr.py`, `vad.py`, `gpu.py`, `media.py`). Bu jarayonga Qt oynalari kirmaydi.
-- `speechpad/text/`: ovozli buyruqlar, fragmentlar (`snippets.py`), lotin/kirill. `speechpad/win/`: global tugma, matn qo'yish, Windows bilan birga ishga tushish.
-- `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `settings_pages.py`, `dialogs.py`, `widgets.py`, `theme.py`). `frame.py`: o'z title bar'imiz (Windows ramkasi ostida qoladi).
+- `speechpad/text/`: ovozli buyruqlar, fragmentlar (`snippets.py`), parazit so'zlar (`fillers.py`), lug'at fayli (`wordlist.py`), lotin/kirill. `speechpad/win/`: global tugmalar, matn qo'yish, ovozni pasaytirish (`volume.py`), API kaliti (`secret.py`), Windows bilan birga ishga tushish.
+- `speechpad/i18n.py`, `translations.json`: interfeys tillari. Koddagi ruscha matn tarjima kaliti: `tr("… {name}", name=…)`, f-string yozilmaydi. Yangi matnga o'zbek lotin va qozoqcha tarjima qo'sh (kirill o'zi hosil bo'ladi). Yetishmaganini `scripts/interface_texts.py` ko'rsatadi.
+- `files.py`: fayllar navbati, `player.py`: ijro, `export.py`: formatlar, `ai.py`: ixtiyoriy SI tuzatishi (odatda o'chiq).
+- `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `files_page.py`, `settings_pages.py`, `list_pages.py` (ro'yxatli sozlamalar), `dialogs.py`, `widgets.py`, `theme.py`). `frame.py`: o'z title bar'imiz (Windows ramkasi ostida qoladi).
 - `preview.py`: gapirayotganda ko'rinadigan matn. Natijaga, tarixga va qo'yishga aloqasi yo'q. O'lchash: `scripts/preview_bench.py <audio>`.
 - `packs.py` (model va GPU paketlari, sha256), `net.py` (yuklash), `updater.py` (delta), `recovery.py` (uzilgan yangilanishni qaytarish), `history.py`, `config.py`.
 - `packaging/`: PyInstaller, Inno Setup. `scripts/windows_test.py`: o'rnatilgan dasturni Windows'da sinaydi.
@@ -88,9 +90,11 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Dialog (modal) ochiq paytda xabarni asosiy oynada ko'rsatma, orqada qoladi: `app.notice` alohida oynada, ekran pastida chiqadi.
 - GitHub relizidagi har bir fayl 2 GiB dan kichik bo'lishi shart, NVIDIA varianti eng kuchli 7z siqishda ham ≈2,5 GB. Shuning uchun u ikki fayl: `.exe` (dastur va CUDA) va `.bin` (fp16 modelning o'zi, `setup.iss` sha256 ni tekshiradi).
 - Ovoz fayli matndan ≈0,2 s keyin saqlanadi.
+- Interfeys tili o'zgarganda oynalar qayta yaratiladi: `app` signallariga lambda ulama, faqat metod. Aks holda o'chirilgan oyna signal oladi.
+- Import qilingan sozlama `ai_*` ni o'zgartirmaydi: begona fayl matn qayerga yuborilishini hal qilmasin.
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
 
 ## Hali sinalmagan
 
-NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Sinalgach, shu bo'limni yangila.
+NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, haqiqiy ovoz kartasida ovozni pasaytirish, haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.

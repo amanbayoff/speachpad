@@ -250,7 +250,7 @@ def test_windows_open_and_notes_are_in_the_middle(app, qt):
 
 
 def test_long_hints_do_not_widen_the_page_of_commands(app):
-    from speechpad.ui.settings_pages import CommandsPage
+    from speechpad.ui.list_pages import CommandsPage
 
     # A long line that does not wrap once pushed the buttons out of the window.
     page = CommandsPage(app)
