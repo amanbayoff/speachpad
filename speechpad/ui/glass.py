@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QTextLayout, QTextOption
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QFrame, QLabel
 
 from speechpad.ui import theme
 
@@ -54,23 +54,21 @@ class Glass(QFrame):
             painter.drawRoundedRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius + 0.5, radius + 0.5)
 
 
-class Roll(QWidget):
-    """The last lines of a growing text. A line that has no room any more slides up and fades away."""
+class Roll(QLabel):
+    """The last lines of a growing text. A line that has no room any more slides up and fades away.
+
+    It is a label, so that screen readers and the Windows test can read the text; it paints itself.
+    """
 
     def __init__(self, count: int):
         super().__init__()
         self.setObjectName("preview")
         self._count = count
-        self._text = ""
         self.lines: list[str] = []  # All lines of the text; the last `count` of them are on the screen.
         self.animation = QVariantAnimation(self, duration=ROLL_MS, startValue=1.0, endValue=0.0)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation.valueChanged.connect(lambda _: self.update())
         self._rolled = 0  # How many lines the running animation moves.
-
-    def text(self) -> str:
-        """Return the whole text."""
-        return self._text
 
     def visible_lines(self) -> list[str]:
         """Return the lines that are on the screen when nothing moves."""
@@ -78,9 +76,9 @@ class Roll(QWidget):
 
     def setText(self, text: str) -> None:  # noqa: N802
         """Take a new text; it rolls when it got more lines than there is room for."""
-        if text == self._text:
+        if text == self.text():
             return
-        self._text = text
+        super().setText(text)
         before = self.lines
         self.lines = self._wrap(text)
         added = len(self.lines) - len(before)
@@ -94,7 +92,7 @@ class Roll(QWidget):
 
     def resizeEvent(self, _event) -> None:  # noqa: N802
         """Wrap again for the new width."""
-        self.lines = self._wrap(self._text)
+        self.lines = self._wrap(self.text())
 
     def _wrap(self, text: str) -> list[str]:
         if not text or self.width() <= 0:
