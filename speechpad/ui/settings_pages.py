@@ -27,7 +27,7 @@ from speechpad.text import snippets
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm
 from speechpad.ui.frame import Dialog
-from speechpad.ui.widgets import Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row
+from speechpad.ui.widgets import Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row, write
 from speechpad.win import autostart, secret
 
 log = logging.getLogger(__name__)
@@ -646,6 +646,7 @@ class MicrophoneTest(QWidget):
             layout.addWidget(card)
         layout.addWidget(self.none)
         app.status_changed.connect(self._status)
+        app.recording_tick.connect(self._tick)
         self.tested = False
         self._testing = self._found = False
 
@@ -682,13 +683,20 @@ class MicrophoneTest(QWidget):
     def _status(self) -> None:
         if not self.isVisible():
             return
-        recording, level = self.app.recording, self.app.recorder.level
-        self.level.setValue(round(100 * level))
-        self.signal.setText((tr("Сигнал обнаружен") if level > audio.HEARD else tr("Тихо")) if recording else "")
+        recording = self.app.recording
+        self._tick()
         self.stop.setEnabled(recording)
         self.start.setEnabled(self._found and not recording and not self._testing)
         if self._testing and not recording:
             self.text.setText(tr("Загрузка модели…") if self.app.status == "loading" else tr("Распознавание…"))
+
+    def _tick(self) -> None:
+        """Follow the voice."""
+        if self.isVisible():
+            level = self.app.recorder.level
+            self.level.setValue(round(100 * level))
+            heard = tr("Сигнал обнаружен") if level > audio.HEARD else tr("Тихо")
+            write(self.signal, heard if self.app.recording else "")
 
     def hide_test(self) -> None:
         """Stop a test that was left running."""

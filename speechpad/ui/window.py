@@ -44,7 +44,7 @@ from speechpad.ui.settings_pages import (
     hotkey_field,
     model_rows,
 )
-from speechpad.ui.widgets import Button, Card, Choice, NavButton, button, label, restyle, row
+from speechpad.ui.widgets import Button, Card, Choice, NavButton, button, label, paint, restyle, row, write
 from speechpad.win.autostart import IN_TRAY
 
 log = logging.getLogger(__name__)
@@ -478,6 +478,8 @@ class Floating(Overlay):
         self.moved = False
         self.paint_icons()
         app.status_changed.connect(self.refresh)
+        app.settings_changed.connect(self.refresh)
+        app.recording_tick.connect(self._tick)
 
     @staticmethod
     def _tool(name: str, picture: str, title: str, action) -> QPushButton:
@@ -507,10 +509,9 @@ class Floating(Overlay):
             "loading": (tr("Загрузка модели"), "amber"),
             "correcting": (tr("Исправление текста"), "accent"),
         }[state]
-        seconds = int(self.app.recorder.seconds)
-        self.dot.setStyleSheet(f"color: {theme.colors[color]};")
-        self.text.setText(text)
-        self.time.setText(f"{seconds // 60:02}:{seconds % 60:02}" if state == "recording" else "")
+        paint(self.dot, f"color: {theme.colors[color]};")
+        write(self.text, text)
+        self._tick()
         self.stop.setVisible(state == "recording")
         self.cancel.setVisible(state == "recording")
         self._show_preview(self.app.preview)
@@ -518,6 +519,11 @@ class Floating(Overlay):
             if not self.moved:
                 self.place()
             self.show()
+
+    def _tick(self) -> None:
+        """Follow the time of a recording."""
+        seconds = int(self.app.recorder.seconds)
+        write(self.time, f"{seconds // 60:02}:{seconds % 60:02}" if self.app.recording else "")
 
     def _show_preview(self, text: str) -> None:
         self.preview.setText(text)
@@ -673,6 +679,7 @@ class Interface:
         theme.apply(self.qt, self._theme)
         self.window.rebuild()
         self.floating.paint_icons()
+        self.floating.refresh()
 
     def _model_needed(self) -> None:
         self.window.show_front()

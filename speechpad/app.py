@@ -61,6 +61,7 @@ class App(QObject):
     """State of the program. Pages read it and call its methods."""
 
     status_changed = Signal()
+    recording_tick = Signal()  # Many times a second while recording: only the loudness and the time are new.
     result_ready = Signal(str)
     history_changed = Signal()
     settings_changed = Signal()
@@ -72,7 +73,8 @@ class App(QObject):
         self.settings = Settings()
         i18n.set_language(self.settings["ui_language"])
         self.history = History()
-        self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+        self._cleaned: date | None = None  # The day of the last clean-up of the history.
+        self._clean_history()
         self.recorder = audio.Recorder()
         self.engine = Engine(str(models_folder()), str(data_dir() / "speechpad.log"))
         self.engine.set_device(self.settings["device"])
@@ -288,7 +290,8 @@ class App(QObject):
         elif self.recorder.seconds > MAX_SECONDS:
             self.notice.emit(tr("Запись длилась час и остановлена автоматически"), "warning")
             self.stop_recording()
-        self.status_changed.emit()
+        else:
+            self.recording_tick.emit()
 
     # Preview -----------------------------------------------------------------------------------
 
@@ -376,9 +379,15 @@ class App(QObject):
             self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
         else:
             self.history.count(result.words)
-        self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+        if self._cleaned != date.today():
+            self._clean_history()
         self.result_ready.emit(result.text)
         self.history_changed.emit()
+
+    def _clean_history(self) -> None:
+        """Delete what is too old. The limits are whole days, so once a day is enough."""
+        self._cleaned = date.today()
+        self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
 
     def _type(self, text: str, window: int) -> bool:
         """Put the text where the cursor is now. Inside our own window the page shows it instead."""
@@ -618,7 +627,7 @@ class App(QObject):
         if "ram_unload" in values or "free_gpu_fullscreen" in values:
             self._update_watch()
         if "audio_days" in values or "text_days" in values:
-            self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+            self._clean_history()
             self.history_changed.emit()
         self.settings_changed.emit()
 
@@ -668,6 +677,7 @@ class App(QObject):
         keep["wizard_done"] = self.settings["wizard_done"]
         self.settings.import_from(path)
         self.settings.change(**keep)
+        self._cleaned = None  # The file may bring other limits for the history: they count from the next text on.
         i18n.set_language(self.settings["ui_language"])
         self.engine.set_device(self.settings["device"])
         self._take_hotkeys()

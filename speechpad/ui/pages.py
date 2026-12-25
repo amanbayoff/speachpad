@@ -28,7 +28,7 @@ from speechpad.text import translit
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button
-from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, row
+from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, paint, row, write
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ class HomePage(Page):
         self.model = label("", "ok")
         self.body.addLayout(row(label(tr("Состояние модели"), "muted"), None, self.model))
         app.status_changed.connect(self._status)
+        app.recording_tick.connect(self._tick)
         app.result_ready.connect(self._result)
         app.history_changed.connect(self._result)
         app.settings_changed.connect(self.refresh)
@@ -115,32 +116,39 @@ class HomePage(Page):
 
     def _status(self) -> None:
         app, state = self.app, self.app.status
-        text, color = tr(STATUS[state][0]), STATUS[state][1]
+        paint(self.dot, f"color: {theme.colors[STATUS[state][1]]}; font-size: 11px;")
         if state == "recording":
-            seconds = int(app.recorder.seconds)
-            text += f" {seconds // 60:02}:{seconds % 60:02}"
-        self.dot.setStyleSheet(f"color: {theme.colors[color]}; font-size: 11px;")
-        self.status.setText(text)
-        self.mic.show_state(app.recording, app.recorder.level)
+            self._tick()
+        else:
+            write(self.status, tr(STATUS[state][0]))
+            self.mic.show_state(False)
         key, hold = app.settings["hotkey"], app.settings["hotkey_mode"] == "hold"
         if app.recording:
             escape = tr(". Esc — отменить") if app.settings["escape_cancels"] else ""
-            self.hint.setText(tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape)
+            hint = tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape
+        elif state == "missing":
+            hint = tr("Сначала загрузите модель распознавания")
+        elif hold:
+            hint = tr("Нажмите, чтобы начать запись, или удерживайте {key}", key=key)
         else:
-            self.hint.setText(tr("Нажмите, чтобы начать запись, или удерживайте {key}", key=key) if hold else
-                              tr("Нажмите, чтобы начать запись ({key})", key=key))  # fmt: skip
-        if state == "missing":
-            self.hint.setText(tr("Сначала загрузите модель распознавания"))
+            hint = tr("Нажмите, чтобы начать запись ({key})", key=key)
+        write(self.hint, hint)
         device = {"gpu": tr("видеокарта"), "cpu": tr("процессор")}.get(app.engine.device, "")
         texts = {
             "ready": tr("Загружена в память ({device})", device=device),
             "loading": tr("Загружается…"),
             "unloaded": tr("Не в памяти, загрузится при записи"),
         }
-        self.model.setText(texts[app.engine.state] if state != "missing" else tr("Не загружена на компьютер"))
+        write(self.model, texts[app.engine.state] if state != "missing" else tr("Не загружена на компьютер"))
         self.undo.setEnabled(app.can_undo)
         self.copy.setEnabled(bool(app.last.text))
         self.teach.setEnabled(bool(app.last.text))
+
+    def _tick(self) -> None:
+        """Follow the voice and the time of a recording."""
+        seconds = int(self.app.recorder.seconds)
+        write(self.status, f"{tr(STATUS['recording'][0])} {seconds // 60:02}:{seconds % 60:02}")
+        self.mic.show_state(True, self.app.recorder.level)
 
     def _result(self, *_) -> None:
         last = self.app.last

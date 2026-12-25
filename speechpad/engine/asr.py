@@ -89,7 +89,8 @@ class Recognizer:
             encoder = ort.InferenceSession(
                 folder / f"{PREFIX}_encoder.int8.onnx", cpu_options(threads), ["CPUExecutionProvider"]
             )
-        self._heads = {e2e: _Head(folder, config, encoder, e2e) for e2e in (False, True)}
+        self._new_head = lambda e2e: _Head(folder, config, encoder, e2e)
+        self._heads: dict[bool, _Head] = {}  # Most people use only one of the two.
         self.load_seconds = time.perf_counter() - started
 
     @staticmethod
@@ -128,9 +129,12 @@ class Recognizer:
         """Recognise up to about 30 seconds of audio."""
         if len(audio) < SAMPLE_RATE // 5:
             audio = np.pad(audio, (0, SAMPLE_RATE // 5 - len(audio)))
+        if e2e not in self._heads:
+            self._heads[e2e] = self._new_head(e2e)
+        waves = np.asarray(audio, dtype=np.float32)[None]
         lengths = np.array([len(audio)], dtype=np.int64)
         try:
-            result = next(self._heads[e2e].recognize_batch(audio[None].astype(np.float32), lengths, language=language))
+            result = next(self._heads[e2e].recognize_batch(waves, lengths, language=language))
         except Exception as error:
             if self.device == "gpu":
                 raise GpuError(str(error)) from error

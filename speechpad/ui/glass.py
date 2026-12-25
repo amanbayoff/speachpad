@@ -68,6 +68,8 @@ class Roll(QLabel):
         self.animation = QVariantAnimation(self, duration=ROLL_MS, startValue=1.0, endValue=0.0)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation.valueChanged.connect(lambda _: self.update())
+        self._picture = QPixmap()  # Kept between two paintings: an animation needs many of them.
+        self._fade: tuple[int, QLinearGradient] | None = None
         self._rolled = 0  # How many lines the running animation moves.
 
     def visible_lines(self) -> list[str]:
@@ -113,10 +115,7 @@ class Roll(QLabel):
         """Draw the newest lines at the lower edge; lines on their way out fade at the upper edge."""
         if not self.lines:
             return
-        ratio = self.devicePixelRatioF()
-        picture = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
-        picture.setDevicePixelRatio(ratio)
-        picture.fill(Qt.GlobalColor.transparent)
+        picture = self._empty_picture()
         moving = self.animation.state() == QVariantAnimation.State.Running
         shift = self.animation.currentValue() if moving else 0.0
         step, ascent = self.fontMetrics().lineSpacing(), self.fontMetrics().ascent()
@@ -129,10 +128,26 @@ class Roll(QLabel):
         for number, line in enumerate(shown):
             painter.drawText(QPointF(0, top + number * step + ascent), line)
         if moving:  # The upper edge of the area dissolves what leaves through it.
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            painter.fillRect(QRectF(0, 0, self.width(), self.height()), self._fading(step))
+        painter.end()
+        QPainter(self).drawPixmap(0, 0, picture)
+
+    def _empty_picture(self) -> QPixmap:
+        """Return the picture to paint on, a new one only for another size or screen."""
+        ratio = self.devicePixelRatioF()
+        width, height = round(self.width() * ratio), round(self.height() * ratio)
+        picture = self._picture
+        if (picture.width(), picture.height(), picture.devicePixelRatioF()) != (width, height, ratio):
+            picture = self._picture = QPixmap(width, height)
+            picture.setDevicePixelRatio(ratio)
+        picture.fill(Qt.GlobalColor.transparent)
+        return picture
+
+    def _fading(self, step: int) -> QLinearGradient:
+        if self._fade is None or self._fade[0] != step:
             fade = QLinearGradient(0, 0, 0, step * 0.8)
             fade.setColorAt(0.0, QColor(0, 0, 0, 0))
             fade.setColorAt(1.0, QColor(0, 0, 0, 255))
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-            painter.fillRect(QRectF(0, 0, self.width(), self.height()), fade)
-        painter.end()
-        QPainter(self).drawPixmap(0, 0, picture)
+            self._fade = step, fade
+        return self._fade[1]

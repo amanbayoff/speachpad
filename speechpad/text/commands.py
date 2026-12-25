@@ -1,6 +1,7 @@
 """Voice commands and the personal dictionary, applied to recognised text."""
 
 import re
+from functools import lru_cache
 
 # Commands that put something into the text work anywhere in a phrase. Commands that do
 # something with the text run only when nothing else was said, so ordinary speech is safe.
@@ -54,11 +55,38 @@ def _active(commands: list[dict], languages: list[str]) -> list[dict]:
     return [c for c in commands if c["phrase"].strip() and (c["lang"] == "all" or c["lang"] in languages)]
 
 
+# The lists of the person change rarely, so what is made from them is kept. The key is the content of the list itself:
+# a changed list, also one that was changed in place, never meets an old pattern.
+
+
+@lru_cache(maxsize=1024)
+def _whole(phrase: str) -> re.Pattern:
+    return re.compile(phrase_pattern(phrase), re.I)
+
+
+@lru_cache(maxsize=1024)
+def _inside(phrase: str) -> re.Pattern:
+    return re.compile(bounded(phrase_pattern(phrase)), re.I)
+
+
+@lru_cache(maxsize=1024)
+def _with_gaps(phrase: str, line_break: bool) -> re.Pattern:
+    """Match the phrase of a command that inserts something, and the signs around it."""
+    # Before a line break keep the end of the sentence, before a sign drop whatever the model guessed.
+    # The look-behind starts a match only at the beginning of a gap; without it long gaps take quadratic time.
+    before = r"(?<![ \t,])(?:[ \t]*,)?[ \t]*" if line_break else r"(?<![\s,.!?:;…])[\s,.!?:;…]*"
+    after = r"[ \t]*[,.!?:;…]*[ \t]*"
+    start = "" if line_break else r"(?<=\S)"  # A sign needs text before it.
+    usual = _NOT_BEFORE.get(phrase.lower())
+    usual = rf"(?!\s+(?:{usual}))" if usual else ""
+    return re.compile(start + before + bounded(phrase_pattern(phrase)) + usual + after, re.I)
+
+
 def whole_command(text: str, commands: list[dict], languages: list[str]) -> str | None:
     """Return the action when the whole text is the phrase of an enabled command."""
     bare = text.strip().strip(".,!?…").strip()
     for command in _active(commands, languages):
-        if re.fullmatch(phrase_pattern(command["phrase"]), bare, re.I):
+        if _whole(command["phrase"]).fullmatch(bare):
             return command["action"]
     return None
 
@@ -76,16 +104,8 @@ def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: b
         if command["action"] not in INSERT:
             continue
         sign = INSERT[command["action"]][0]
-        # Before a line break keep the end of the sentence, before a sign drop whatever the model guessed.
-        # The look-behind starts a match only at the beginning of a gap; without it long gaps take quadratic time.
-        before = r"(?<![ \t,])(?:[ \t]*,)?[ \t]*" if "\n" in sign else r"(?<![\s,.!?:;…])[\s,.!?:;…]*"
-        after = r"[ \t]*[,.!?:;…]*[ \t]*"
         glue = "" if "\n" in sign else " "
-        start = "" if "\n" in sign else r"(?<=\S)"  # A sign needs text before it.
-        usual = _NOT_BEFORE.get(command["phrase"].lower())
-        usual = rf"(?!\s+(?:{usual}))" if usual else ""
-        phrase = start + before + bounded(phrase_pattern(command["phrase"])) + usual + after
-        text = re.sub(phrase, lambda _, s=sign + glue: s, text, flags=re.I)
+        text = _with_gaps(command["phrase"], "\n" in sign).sub(lambda _, s=sign + glue: s, text)
     text = re.sub(r"(?<![ \t])[ \t]+(\n|$)", r"\1", text)
     if e2e:
         text = re.sub(r"(^|[.!?]\s+|\n\s*)([^\W\d_])", lambda m: m.group(1) + m.group(2).upper(), text)
@@ -99,10 +119,15 @@ def _letters(text: str) -> str:
 def apply_dictionary(text: str, entries: list[dict]) -> str:
     """Replace what the model hears with the spelling the user wants."""
     letters = _letters(text)
-    for entry in sorted(entries, key=lambda e: -len(e["heard"])):
-        if _letters(entry["heard"]) not in letters:  # An imported dictionary is long; most words are not in the text.
-            continue
-        if entry["heard"].strip() and entry["write"].strip():
-            letters += _letters(entry["write"])
-            text = re.sub(bounded(phrase_pattern(entry["heard"])), lambda _, e=entry: e["write"], text, flags=re.I)
+    for sought, heard, write in _prepared(tuple((e["heard"], e["write"]) for e in entries)):
+        if sought in letters:  # An imported dictionary is long; most words are not in the text.
+            letters += _letters(write)
+            text = _inside(heard).sub(lambda _, w=write: w, text)
     return text
+
+
+@lru_cache(maxsize=4)
+def _prepared(entries: tuple[tuple[str, str], ...]) -> list[tuple[str, str, str]]:
+    """Return the useful entries with the letters to look for, the longest first."""
+    rows = sorted(entries, key=lambda e: -len(e[0]))
+    return [(_letters(heard), heard, write) for heard, write in rows if heard.strip() and write.strip()]

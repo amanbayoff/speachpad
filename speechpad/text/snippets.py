@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from datetime import datetime
+from functools import lru_cache
 
 from speechpad.text.translit import cyrillic_to_latin, old_to_new
 
@@ -30,6 +31,7 @@ def key(phrase: str) -> str:
     return " ".join(re.findall(r"[\w']+", phrase))
 
 
+@lru_cache(maxsize=512)  # A phrase is compared with every saved one each time.
 def _latin(text: str) -> str:
     return old_to_new(cyrillic_to_latin(text))
 
@@ -41,6 +43,12 @@ def same(one: str, two: str) -> bool:
     if bool(_CYRILLIC.search(one)) == bool(_CYRILLIC.search(two)) and not re.search("[öğşç]", one + two):
         return False  # The same alphabet: "мел" and "мель" stay different words.
     return _latin(one) == _latin(two) != ""
+
+
+@lru_cache(maxsize=4)
+def _keys(phrases: tuple[str, ...]) -> list[str]:
+    """Return the keys of all phrases. They are kept until the list of the person changes."""
+    return [key(phrase) for phrase in phrases]
 
 
 def clean(text: str) -> str:
@@ -56,11 +64,13 @@ def find(text: str, snippets: list[dict]) -> str | None:
     """
     if not snippets or len(text) > 2 * MAX_PHRASE:
         return None
-    said = key(text)
-    exact = [s for s in snippets if said and key(s["phrase"]) == said]
-    for snippet in exact or snippets:
-        if same(said, key(snippet["phrase"])):
-            return clean(snippet["text"]) or None
+    said, keys = key(text), _keys(tuple(s["phrase"] for s in snippets))
+    if not said:
+        return None
+    for match in (str.__eq__, same):  # The very same phrase is better than one in another alphabet.
+        for snippet, known in zip(snippets, keys, strict=True):
+            if match(said, known):
+                return clean(snippet["text"]) or None
     return None
 
 

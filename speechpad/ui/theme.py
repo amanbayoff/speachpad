@@ -1,5 +1,6 @@
 """Colours, style sheet and icons of the design."""
 
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -58,13 +59,17 @@ _ICONS = {
 
 
 def icon_pixmap(name: str, color: str, size: int, filled: bool = False) -> QPixmap:
-    """Draw an icon in one colour, sharp on every screen scale."""
+    """Return an icon in one colour, sharp on every screen scale."""
+    return _draw_icon(name, color, size, filled, QGuiApplication.instance().devicePixelRatio())
+
+
+@lru_cache(maxsize=256)
+def _draw_icon(name: str, color: str, size: int, filled: bool, ratio: float) -> QPixmap:
     fill = color if filled else "none"
     svg = (
         f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='{_ICONS[name]}' fill='{fill}' "
         f"stroke='{color}' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>"
     )
-    ratio = QGuiApplication.instance().devicePixelRatio()
     pixmap = QPixmap(round(size * ratio), round(size * ratio))
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)

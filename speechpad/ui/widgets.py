@@ -83,6 +83,18 @@ def restyle(widget: QWidget, **properties) -> None:
     widget.style().polish(widget)
 
 
+def write(target: QLabel, text: str) -> None:
+    """Set the text of a label only if it is new: many times a second it is not."""
+    if target.text() != text:
+        target.setText(text)
+
+
+def paint(widget: QWidget, sheet: str) -> None:
+    """Set a style sheet only if it is new: Qt reads it anew every time."""
+    if widget.styleSheet() != sheet:
+        widget.setStyleSheet(sheet)
+
+
 class Card(QFrame):
     """A white panel with a vertical layout."""
 
@@ -267,9 +279,10 @@ class MicButton(QAbstractButton):
         self.level = 0.0
 
     def show_state(self, recording: bool, level: float = 0.0) -> None:
-        """Update the look."""
-        self.recording, self.level = recording, level
-        self.update()
+        """Update the look. It is painted only when something is new."""
+        if (recording, level) != (self.recording, self.level):
+            self.recording, self.level = recording, level
+            self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         """Draw the ring, the circle and the icon."""

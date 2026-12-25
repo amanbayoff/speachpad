@@ -1,9 +1,11 @@
 """Downloadable parts: the model for the processor and the model for an NVIDIA card. One of them is enough."""
 
 import logging
+import os
 import shutil
 import sys
 import threading
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,8 +151,22 @@ GPU = Pack(
 PACKS = {p.key: p for p in (BASE, GPU)}
 
 
+FRESH_SECONDS = 5.0  # After that a file somebody else deleted is noticed.
+_known: dict[tuple, tuple[float, bool]] = {}  # When each pack was looked at, and what was found.
+
+
 def installed(pack: Pack) -> bool:
-    """Whether the pack was downloaded completely."""
+    """Whether the pack was downloaded completely. The disk is not asked every time: the windows ask often."""
+    # `models_folder()` itself asks the disk, so the variables it depends on stand for it.
+    place = os.environ.get("SPEECHPAD_MODELS"), os.environ.get("SPEECHPAD_DATA")
+    key, now = (*place, pack.key, pack.revision), time.monotonic()
+    seen = _known.get(key)
+    if seen is None or now - seen[0] > FRESH_SECONDS:
+        seen = _known[key] = (now, _complete(pack))
+    return seen[1]
+
+
+def _complete(pack: Pack) -> bool:
     folder = models_folder()
     try:
         # A model file that was deleted or cut later (disk cleaning, antivirus) must be noticed too.
@@ -183,8 +199,9 @@ def _was_unpacked(pack: Pack) -> bool:
 def remove(pack: Pack) -> None:
     """Delete the files of a pack, but not those another installed pack needs too."""
     folder = models_folder()
-    keep = {i.name for other in PACKS.values() if other != pack and installed(other) for i in other.items}
+    keep = {i.name for other in PACKS.values() if other != pack and _complete(other) for i in other.items}
     (folder / f"{pack.key}.ok").unlink(missing_ok=True)
+    _known.clear()
     for item in pack.items:
         if item.name in keep:
             continue
@@ -225,6 +242,7 @@ def install(pack: Pack, progress=lambda done, total: None, stop: threading.Event
     for item in pack.items:
         (folder / f"{item.name}.ok").unlink(missing_ok=True)
     (folder / f"{pack.key}.ok").write_text(pack.revision)
+    _known.clear()
 
 
 def _unpack(archive: Path, members: tuple[str, ...]) -> None:
@@ -286,6 +304,7 @@ class Installer(QObject):
             self.finished.emit(pack.key)
 
     def _done(self, *_args) -> None:
+        _known.clear()  # A window may have looked at the disk just before the last file was ready.
         self.current = None
 
 
