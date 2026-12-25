@@ -7,8 +7,12 @@ permissions:
   contents: read
 jobs:
   sound:
-    runs-on: windows-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,8 +27,14 @@ jobs:
           Invoke-WebRequest https://github.com/duncanthrax/scream/releases/download/4.0/Scream4.0.zip -OutFile $env:RUNNER_TEMP\scream.zip
           Expand-Archive $env:RUNNER_TEMP\scream.zip $env:RUNNER_TEMP\scream
           $driver = "$env:RUNNER_TEMP\scream\Install\driver\x64"
-          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("TrustedPublisher", "LocalMachine")
-          $store.Open("ReadWrite"); $store.Add((Get-AuthenticodeSignature "$driver\Scream.sys").SignerCertificate); $store.Close()
+          foreach ($file in "Scream.sys", "Scream.cat") {
+            $certificate = (Get-AuthenticodeSignature "$driver\$file").SignerCertificate
+            if (-not $certificate) { continue }
+            foreach ($name in "TrustedPublisher", "Root") {
+              $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($name, "LocalMachine")
+              $store.Open("ReadWrite"); $store.Add($certificate); $store.Close()
+            }
+          }
           cd $driver; & "$env:RUNNER_TEMP\scream\Install\helpers\devcon-x64.exe" install Scream.inf *Scream
           Start-Sleep 5
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
