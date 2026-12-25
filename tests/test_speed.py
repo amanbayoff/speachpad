@@ -13,7 +13,9 @@ from speechpad import packs
 from speechpad.audio import RATE, Recorder
 from speechpad.engine import asr, client, media, vad
 from speechpad.engine.worker import Worker
+from speechpad.text import commands, snippets
 from speechpad.ui import theme
+from speechpad.ui.glass import Roll
 
 
 def test_the_disk_is_not_asked_again_and_again(tmp_path, monkeypatch):
@@ -250,3 +252,47 @@ def test_a_text_head_is_loaded_when_it_is_needed(monkeypatch):
     assert made == [True]
     recognizer.recognize(np.zeros(RATE, dtype=np.float32), "uz", False)
     assert made == [True, False]
+
+
+def test_a_changed_list_counts_at_once():
+    words = [{"heard": "spich pad", "write": "SpeechPad"}]
+    assert commands.apply_dictionary("bu Spich pad", words) == "bu SpeechPad"
+    words[0]["write"] = "Speech Pad"  # The same list object.
+    assert commands.apply_dictionary("bu Spich pad", words) == "bu Speech Pad"
+    words.append({"heard": "bu", "write": "shu"})
+    assert commands.apply_dictionary("bu Spich pad", words) == "shu Speech Pad"
+
+    rows = [{"phrase": "yangi qator", "action": "newline", "lang": "uz"}]
+    assert commands.apply_commands("bir yangi qator ikki", rows, ["uz"], False) == ("bir\nikki", None)
+    rows[0]["action"] = "comma"
+    assert commands.apply_commands("bir yangi qator ikki", rows, ["uz"], False) == ("bir, ikki", None)
+    assert commands.whole_command("Yangi qator.", rows, ["uz"]) == "comma"
+    assert commands.whole_command("Yangi qator.", rows, ["ru"]) is None
+    rows[0]["phrase"] = "vergul"
+    assert commands.whole_command("Yangi qator.", rows, ["uz"]) is None
+
+    saved = [{"phrase": "manzil", "text": "Toshkent"}, {"phrase": "манзил", "text": "Тошкент"}]
+    assert snippets.find("Manzil.", saved) == "Toshkent"
+    assert snippets.find("Манзил", saved) == "Тошкент"  # Not the first one, which is in another alphabet.
+    saved[0]["text"] = "Olmaota"
+    assert snippets.find("Manzil.", saved) == "Olmaota"
+    del saved[1]
+    assert snippets.find("Манзил", saved) == "Olmaota"
+    saved[0]["phrase"] = "uy"
+    assert snippets.find("Manzil.", saved) is None
+
+
+def test_the_rolling_text_keeps_its_picture(qt):  # noqa: F811
+    roll = Roll(2)
+    roll.resize(300, 40)
+    roll.setText("salom dunyo " * 20)
+    first = roll.grab().toImage()
+    picture = roll._picture
+    roll.setText("boshqa matn")
+    other = roll.grab().toImage()
+    assert roll._picture is picture and other != first
+    roll.setText("salom dunyo " * 20)
+    assert roll.grab().toImage() == first  # Nothing of the text before is left.
+    roll.resize(200, 40)
+    roll.grab()
+    assert roll._picture is not picture and roll._picture.width() == round(200 * roll.devicePixelRatioF())
