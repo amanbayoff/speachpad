@@ -6,9 +6,11 @@ import logging
 import os
 from pathlib import Path
 
+from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
 from speechpad.text.commands import ACTIONS, DEFAULT_COMMANDS
+from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
 
 log = logging.getLogger(__name__)
@@ -21,12 +23,21 @@ DEFAULTS = {
     "hotkey": "Ctrl+Alt+Space",
     "hotkey_mode": "toggle",
     "escape_cancels": True,
+    "hotkey2": "",
+    "hotkey2_language": "auto",
+    "hotkey2_output": "",
+    "hotkey_paste": "",
+    "add_space": True,
+    "restore_clipboard": True,
     "output": "e2e",
     "indicator": True,
     "preview": True,
     "sound": True,
+    "duck_audio": False,
+    "duck_level": 20,
     "close_to_tray": True,
     "theme": "system",
+    "ui_language": "ru",
     "microphone": "",
     "device": "auto",
     "load": "first",
@@ -34,13 +45,26 @@ DEFAULTS = {
     "ram_unload": False,
     "ram_percent": 85,
     "free_gpu_fullscreen": True,
+    "save_history": True,
     "audio_days": 30,
     "text_days": 30,
     "commands_enabled": True,
     "command_languages": ["uz", "ru", "kk"],
     "commands": DEFAULT_COMMANDS,
+    "dictionary_enabled": True,
     "dictionary": [],
+    "snippets_enabled": True,
+    "snippet_variables": False,
     "snippets": [],
+    "fillers_enabled": False,
+    "fillers": DEFAULT_FILLERS,
+    "profiles_enabled": True,
+    "profiles": [],
+    "click_play": True,
+    "ai_enabled": False,
+    "ai_url": "http://127.0.0.1:11434/v1",
+    "ai_model": "",
+    "ai_prompt": "",
     "wizard_done": False,
     "check_updates": True,
     "last_update_check": "",
@@ -48,17 +72,40 @@ DEFAULTS = {
 }
 MAX_ROWS = 2000
 MAX_FILE = 5 * 2**20
+MAX_PROFILES = 100
+MAX_NAME = 260
 _CHOICES = {
     "uz_alphabet": ("old", "new", "cyrillic"),
     "hotkey_mode": ("toggle", "hold"),
     "output": ("e2e", "raw"),
     "theme": ("system", "light", "dark"),
+    "ui_language": tuple(UI_LANGUAGES),
+    "hotkey2_language": ("auto", *LANGUAGES),
+    "hotkey2_output": ("", "e2e", "raw"),
+    "duck_level": (0, 20, 50),
     "device": ("auto", "cpu", "gpu"),
     "load": ("start", "first"),
     "unload_minutes": (5, 15, 30, 0),
     "audio_days": (1, 7, 30, 90, 0),
     "text_days": (1, 7, 30, 90, 0),
 }
+# An empty value means "as in the common settings".
+PROFILE = {
+    "language": ("", "auto", *LANGUAGES),
+    "output": ("", "e2e", "raw"),
+    "alphabet": ("", "old", "new", "cyrillic"),
+    "paste": ("ctrl_v", "ctrl_shift_v"),
+}
+
+
+def _rows(value: list, limit: int, texts: dict[str, int], choices: dict[str, tuple]) -> bool:
+    """Whether a list holds dictionaries with short texts and known values."""
+    return len(value) <= limit and all(
+        isinstance(r, dict)
+        and all(isinstance(r.get(f), str) and len(r[f]) <= n for f, n in texts.items())
+        and all(isinstance(r.get(f), str) and r[f] in allowed for f, allowed in choices.items())
+        for r in value
+    )
 
 
 def _valid(key: str, value) -> bool:
@@ -82,13 +129,13 @@ def _valid(key: str, value) -> bool:
     if key == "ram_percent":
         return 50 <= value <= 98
     if key == "snippets":  # The limits keep the file far below MAX_FILE.
-        return len(value) <= MAX_SNIPPETS and all(
-            isinstance(r, dict)
-            and all(
-                isinstance(r.get(f), str) and len(r[f]) <= n for f, n in (("phrase", MAX_PHRASE), ("text", MAX_TEXT))
-            )
-            for r in value
-        )
+        return _rows(value, MAX_SNIPPETS, {"phrase": MAX_PHRASE, "text": MAX_TEXT}, {})
+    if key == "fillers":
+        return _rows(value, MAX_FILLERS, {"word": MAX_FILLER}, {"lang": ("all", "uz", "ru", "kk"), "where": PLACES})
+    if key == "profiles":
+        return _rows(value, MAX_PROFILES, {"exe": MAX_NAME}, PROFILE)
+    if key in ("ai_url", "ai_model", "ai_prompt"):
+        return len(value) <= MAX_TEXT
     fields = {"commands": ("phrase", "action", "lang"), "dictionary": ("heard", "write")}.get(key)
     if fields:
         rows_ok = all(isinstance(r, dict) and all(isinstance(r.get(f), str) for f in fields) for r in value)
@@ -157,8 +204,8 @@ class Settings(dict):
         try:
             data = _read(Path(path))
         except ValueError as error:
-            raise ValueError("Неверный файл настроек") from error
+            raise ValueError(tr("Неверный файл настроек")) from error
         if not isinstance(data, dict) or data.get("app") != "SpeechPad" or not isinstance(data.get("settings"), dict):
-            raise ValueError("Неверный файл настроек")
+            raise ValueError(tr("Неверный файл настроек"))
         self.update(clean(data["settings"]))
         self.save()

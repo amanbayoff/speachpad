@@ -2,12 +2,22 @@
 
 import re
 import unicodedata
+from collections.abc import Callable
+from datetime import datetime
 
 from speechpad.text.translit import cyrillic_to_latin, old_to_new
 
 MAX_SNIPPETS = 200
 MAX_PHRASE = 100
 MAX_TEXT = 5000
+MAX_RESULT = 20_000
+
+_DATE, _TIME, _CLIPBOARD = (
+    ("date", "sana", "дата", "күн"),
+    ("time", "vaqt", "время", "уақыт"),
+    ("clipboard", "bufer", "буфер"),
+)
+_VARIABLE = re.compile(rf"\{{\{{[ ]?({'|'.join(_DATE + _TIME + _CLIPBOARD)})[ ]?\}}\}}", re.I)
 
 _CYRILLIC = re.compile("[\u0400-\u04ff]")
 
@@ -52,3 +62,24 @@ def find(text: str, snippets: list[dict]) -> str | None:
         if same(said, key(snippet["phrase"])):
             return clean(snippet["text"]) or None
     return None
+
+
+def expand(text: str, clipboard: Callable[[], str], now: datetime | None = None) -> str:
+    """Fill in the variables: {{date}}, {{time}} and {{clipboard}}, also by their Uzbek, Russian and Kazakh names.
+
+    What is filled in is never searched for variables again, and the result has a limit.
+    """
+    now, copied = now or datetime.now(), None
+
+    def value(match: re.Match) -> str:
+        nonlocal copied
+        name = match.group(1).lower()
+        if name in _DATE:
+            return f"{now:%d.%m.%Y}"
+        if name in _TIME:
+            return f"{now:%H:%M}"
+        if copied is None:  # The clipboard is read only when a snippet asks for it, and only once.
+            copied = clean(clipboard()[:MAX_TEXT])
+        return copied
+
+    return clean(_VARIABLE.sub(value, text)[:MAX_RESULT])

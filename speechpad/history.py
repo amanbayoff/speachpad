@@ -46,24 +46,42 @@ class History:
         """Return a free path for the next recording."""
         return self.audio_dir / f"{datetime.now():%Y%m%d-%H%M%S-%f}.ogg"
 
+    def count(self, words: int) -> None:
+        """Count words for the statistics."""
+        self._db.execute(
+            "INSERT INTO stats VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET words = words + excluded.words",
+            (date.today().isoformat(), words),
+        )
+
     def add(self, text: str, lang: str, words: int, audio: Path | None) -> int:
         """Save one dictation and count its words."""
         now = datetime.now()
-        self._db.execute(
-            "INSERT INTO stats VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET words = words + excluded.words",
-            (now.date().isoformat(), words),
-        )
+        self.count(words)
         # SQLite lowers only ASCII, so the search column is prepared here.
         row = (now.isoformat(timespec="seconds"), lang, text, audio.name if audio else None, text.lower())
         return self._db.execute("INSERT INTO history(at, lang, text, audio, low) VALUES(?,?,?,?,?)", row).lastrowid
 
-    def search(self, query: str = "", since: date | None = None, limit: int = 100) -> list[sqlite3.Row]:
-        """Return the newest matching rows."""
+    def search(
+        self,
+        query: str = "",
+        since: date | None = None,
+        limit: int = 100,
+        until: date | None = None,
+        lang: str = "",
+    ) -> list[sqlite3.Row]:
+        """Return the newest matching rows; the day `until` belongs to them. A negative limit means all."""
         pattern = "%" + query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        end = (until + timedelta(days=1)).isoformat() if until else "9999"
         return self._db.execute(
-            "SELECT * FROM history WHERE low LIKE ? ESCAPE '\\' AND at >= ? ORDER BY id DESC LIMIT ?",
-            (pattern, since.isoformat() if since else "", limit),
+            "SELECT * FROM history WHERE low LIKE ? ESCAPE '\\' AND at >= ? AND at < ? AND (? = '' OR lang = ?)"
+            " ORDER BY id DESC LIMIT ?",
+            (pattern, since.isoformat() if since else "", end, lang, lang, limit),
         ).fetchall()
+
+    def languages(self) -> list[str]:
+        """Return the languages that occur, the most frequent first."""
+        rows = self._db.execute("SELECT lang FROM history GROUP BY lang ORDER BY COUNT(*) DESC").fetchall()
+        return [row["lang"] for row in rows]
 
     def audio_path(self, row: sqlite3.Row) -> Path | None:
         """Return the recording of a row if it still exists."""

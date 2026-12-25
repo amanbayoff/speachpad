@@ -9,7 +9,7 @@ from PySide6.QtCore import QByteArray, QMimeData, QTimer
 from PySide6.QtGui import QGuiApplication
 
 WINDOWS = sys.platform == "win32"
-_VK_BACK, _VK_CONTROL, _VK_V, _VK_RETURN = 0x08, 0x11, 0x56, 0x0D
+_VK_BACK, _VK_SHIFT, _VK_CONTROL, _VK_V = 0x08, 0x10, 0x11, 0x56
 _KEY_UP = 2
 _MODIFIERS = (0x10, 0x11, 0x12, 0x5B, 0x5C)
 # Tells clipboard managers and the Windows clipboard history to leave our text alone.
@@ -51,6 +51,52 @@ def foreground() -> int:
     return ctypes.windll.user32.GetForegroundWindow() or 0
 
 
+def _process_name(window: int) -> str:
+    kernel, pid = ctypes.windll.kernel32, wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(pid))
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    process = kernel.OpenProcess(0x1000, False, pid.value) if pid.value else None  # Only the name may be asked.
+    if not process:
+        return ""
+    try:
+        path, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        done = kernel.QueryFullProcessImageNameW(wintypes.HANDLE(process), 0, path, ctypes.byref(size))
+        return path.value.rsplit("\\", 1)[-1].lower() if done else ""
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(process))
+
+
+def program(window: int) -> str:
+    """Return the file name of the program that owns a window, for example `winword.exe`."""
+    if not WINDOWS or not window:
+        return ""
+    name = _process_name(window)
+    if name == "applicationframehost.exe":  # Programs from the Store live inside a window of Windows.
+        find = ctypes.windll.user32.FindWindowExW
+        find.restype = wintypes.HWND
+        inner = find(wintypes.HWND(window), None, "Windows.UI.Core.CoreWindow", None)
+        name = (_process_name(inner) if inner else "") or name
+    return name
+
+
+def open_programs() -> list[str]:
+    """Return the file names of the programs that have a window now."""
+    if not WINDOWS:
+        return []
+    user, found = ctypes.windll.user32, set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        handle = wintypes.HWND(window)
+        shown = user.IsWindowVisible(handle) and user.GetWindowTextLengthW(handle) and not is_ours(window)
+        if shown and (name := program(window)):
+            found.add(name)
+        return True
+
+    user.EnumWindows(visit, 0)
+    return sorted(found)
+
+
 def is_ours(window: int) -> bool:
     """Whether the window belongs to this process."""
     if not WINDOWS or not window:
@@ -82,8 +128,8 @@ def _wait_for_free_keys() -> None:
     _press(*((vk, _KEY_UP) for vk in _MODIFIERS))
 
 
-def insert(text: str) -> bool:
-    """Paste text where the cursor is and give the clipboard back afterwards."""
+def insert(text: str, with_shift: bool = False, give_back: bool = True) -> bool:
+    """Paste text where the cursor is with Ctrl+V or Ctrl+Shift+V, and give the clipboard back afterwards."""
     if not WINDOWS:
         return False
     clipboard = QGuiApplication.clipboard()
@@ -96,7 +142,8 @@ def insert(text: str) -> bool:
         data.setData(f'application/x-qt-windows-mime;value="{name}"', QByteArray(b"\0\0\0\0"))
     clipboard.setMimeData(data)
     _wait_for_free_keys()
-    sent = _press((_VK_CONTROL, 0), (_VK_V, 0), (_VK_V, _KEY_UP), (_VK_CONTROL, _KEY_UP))
+    keys = [_VK_CONTROL, _VK_SHIFT, _VK_V] if with_shift else [_VK_CONTROL, _VK_V]
+    sent = _press(*((vk, 0) for vk in keys), *((vk, _KEY_UP) for vk in reversed(keys)))
 
     def restore() -> None:
         if clipboard.text() == text:  # Something newer in the clipboard stays.
@@ -105,7 +152,7 @@ def insert(text: str) -> bool:
             else:
                 clipboard.clear()
 
-    if sent:  # Slow programs read the clipboard a moment after Ctrl+V.
+    if sent and give_back:  # Slow programs read the clipboard a moment after Ctrl+V.
         QTimer.singleShot(800, restore)
     return sent
 

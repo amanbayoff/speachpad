@@ -7,6 +7,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from speechpad.i18n import tr
+
 # FP16 weights take about 1.5 GB; the rest is working memory. To be confirmed on real cards.
 REQUIRED_VRAM = 2_600 * 2**20
 REQUIRED_CUDA = 12_000
@@ -63,11 +65,11 @@ def gpu_info() -> GpuInfo | None:
 def gpu_problem(info: GpuInfo | None) -> str | None:
     """Explain in Russian why the GPU cannot be used, or return `None` when it can."""
     if info is None:
-        return "Видеокарта NVIDIA не найдена"
+        return tr("Видеокарта NVIDIA не найдена")
     if info.cuda < REQUIRED_CUDA:
-        return "Драйвер NVIDIA устарел, обновите его"
+        return tr("Драйвер NVIDIA устарел, обновите его")
     if info.free < REQUIRED_VRAM:
-        return "Недостаточно свободной видеопамяти"
+        return tr("Недостаточно свободной видеопамяти")
     return None
 
 

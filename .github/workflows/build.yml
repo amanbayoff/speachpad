@@ -104,6 +104,9 @@ jobs:
       - name: Test Esc and the held key
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE modes
+      - name: Test profiles, more hotkeys and the Uzbek interface
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE features
       - name: Test the start with Windows
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE autostart

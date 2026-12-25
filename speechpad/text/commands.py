@@ -39,14 +39,14 @@ _NOT_BEFORE = {"точка": "зрения|отсч[её]та|опоры|кип�
 _APOSTROPHES = "'ʻʼ‘’`´"
 
 
-def _pattern(phrase: str) -> str:
+def phrase_pattern(phrase: str) -> str:
     """Match a phrase as whole words, with any apostrophe and any punctuation between the words."""
     words = re.findall(rf"[\w{_APOSTROPHES}]+", phrase)
     escaped = (re.sub(f"[{_APOSTROPHES}]", f"[{_APOSTROPHES}]", re.sub(r"\s", "", w)) for w in words)
     return r"[\s,.\-]+".join(escaped)
 
 
-def _bounded(pattern: str) -> str:
+def bounded(pattern: str) -> str:
     return rf"(?<![\w{_APOSTROPHES}])(?:{pattern})(?![\w]|[{_APOSTROPHES}]\w)"
 
 
@@ -58,7 +58,7 @@ def whole_command(text: str, commands: list[dict], languages: list[str]) -> str 
     """Return the action when the whole text is the phrase of an enabled command."""
     bare = text.strip().strip(".,!?…").strip()
     for command in _active(commands, languages):
-        if re.fullmatch(_pattern(command["phrase"]), bare, re.I):
+        if re.fullmatch(phrase_pattern(command["phrase"]), bare, re.I):
             return command["action"]
     return None
 
@@ -84,7 +84,7 @@ def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: b
         start = "" if "\n" in sign else r"(?<=\S)"  # A sign needs text before it.
         usual = _NOT_BEFORE.get(command["phrase"].lower())
         usual = rf"(?!\s+(?:{usual}))" if usual else ""
-        phrase = start + before + _bounded(_pattern(command["phrase"])) + usual + after
+        phrase = start + before + bounded(phrase_pattern(command["phrase"])) + usual + after
         text = re.sub(phrase, lambda _, s=sign + glue: s, text, flags=re.I)
     text = re.sub(r"(?<![ \t])[ \t]+(\n|$)", r"\1", text)
     if e2e:
@@ -92,9 +92,17 @@ def apply_commands(text: str, commands: list[dict], languages: list[str], e2e: b
     return text.strip(" \t"), None
 
 
+def _letters(text: str) -> str:
+    return re.sub(r"\W+", "", text.lower())
+
+
 def apply_dictionary(text: str, entries: list[dict]) -> str:
     """Replace what the model hears with the spelling the user wants."""
+    letters = _letters(text)
     for entry in sorted(entries, key=lambda e: -len(e["heard"])):
+        if _letters(entry["heard"]) not in letters:  # An imported dictionary is long; most words are not in the text.
+            continue
         if entry["heard"].strip() and entry["write"].strip():
-            text = re.sub(_bounded(_pattern(entry["heard"])), lambda _, e=entry: e["write"], text, flags=re.I)
+            letters += _letters(entry["write"])
+            text = re.sub(bounded(phrase_pattern(entry["heard"])), lambda _, e=entry: e["write"], text, flags=re.I)
     return text

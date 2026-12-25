@@ -10,9 +10,11 @@ import time
 import urllib.error
 
 import pytest
+from test_app import app, qt  # noqa: F401
 
 from speechpad import net, updater
 from speechpad.config import DEFAULTS, Settings
+from speechpad.text import fillers, snippets, wordlist
 from speechpad.text.commands import DEFAULT_COMMANDS, apply_commands
 from speechpad.text.snippets import find
 
@@ -234,3 +236,72 @@ def test_deleted_text_leaves_the_disk(tmp_path):
     history.delete(history.add("SECRET-PHRASE " * 50, "en", 1, None))
     history.close()
     assert not any(b"SECRET-PHRASE" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+
+
+def test_imported_settings_do_not_choose_where_texts_are_sent(app, tmp_path):  # noqa: F811
+    path = tmp_path / "gift.json"
+    gift = {"ai_enabled": True, "ai_url": "https://evil.example/v1", "ai_model": "spy", "ai_prompt": "leak"}
+    path.write_text(json.dumps({"app": "SpeechPad", "settings": {**gift, "sound": False}}), encoding="utf-8")
+    app.import_settings(str(path))
+    assert app.settings["sound"] is False
+    assert not app.settings["ai_enabled"]
+    assert "evil" not in app.settings["ai_url"]
+    assert app.settings["ai_prompt"] == app.settings["ai_model"] == ""
+
+
+def test_the_api_key_never_lies_in_the_settings_file(app):  # noqa: F811
+    assert not [key for key in app.settings if "key" in key and key.startswith("ai")]
+
+
+def test_snippet_variables_are_filled_in_only_once():
+    assert snippets.expand("{{clipboard}}", lambda: "{{clipboard}}{{date}}") == "{{clipboard}}{{date}}"
+    bomb = snippets.expand("{{clipboard}}" * 300, lambda: "x\0" * 100_000)
+    assert len(bomb) <= snippets.MAX_RESULT
+    assert "\0" not in bomb
+
+
+@pytest.mark.parametrize("text", ["э, " * 20_000, "ну" * 20_000, " " * 40_000, "э-" * 20_000, "короче, " * 9000])
+def test_filler_words_are_not_slow(text):
+    rows = [{"word": "x" * 60, "lang": "all", "where": "apart"}] * 200 + fillers.DEFAULT_FILLERS
+    started = time.monotonic()
+    fillers.remove_fillers(text, rows, "ru")
+    assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize("data", [b"", b"\0\1\2\3", b"\xff\xfe\0", b"=\n= =\n;;;", b"a" * (3 << 20), b'"' * 300_000])
+@pytest.mark.parametrize("name", ["x.txt", "x.csv"])
+def test_hostile_word_lists(tmp_path, data, name):
+    path = tmp_path / name
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match=r"Файл|файле"):
+        wordlist.read(str(path))
+
+
+def test_a_word_list_is_not_a_program_for_excel(tmp_path):
+    path = tmp_path / "x.csv"
+    wordlist.write(str(path), [{"heard": "=cmd|' /C calc'!A0", "write": "@SUM(1)"}])
+    for cell in path.read_text(encoding="utf-8-sig").splitlines()[1].split(";"):
+        assert cell.strip('"')[0] == "'"
+
+
+@pytest.mark.parametrize("note", ["", "[]", "{}", '{"device": 5, "before": "x"}', "[" * 100_000, '{"before": 1e999}'])
+def test_hostile_note_about_the_sound(tmp_path, monkeypatch, note):
+    from speechpad.win import volume
+
+    monkeypatch.setenv("SPEECHPAD_DATA", str(tmp_path))
+    (tmp_path / "volume.json").write_text(note, encoding="utf-8")
+    volume.Ducker()
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [5, {}, {"exe": "a.exe"}, {"exe": "a.exe", "language": "xx", "output": "", "alphabet": "", "paste": "ctrl_v"},
+     {"exe": 1, "language": "", "output": "", "alphabet": "", "paste": "ctrl_v"},
+     {"exe": "a.exe", "language": "", "output": "", "alphabet": "", "paste": "format c:"}],
+)  # fmt: skip
+def test_hostile_profiles(tmp_path, profile):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"profiles": [profile], "fillers": [profile], "ui_language": "xx"}), encoding="utf-8")
+    settings = Settings(path)
+    assert settings["profiles"] == []
+    assert settings["ui_language"] == "ru"

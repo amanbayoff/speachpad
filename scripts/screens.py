@@ -1,6 +1,6 @@
 """Drive the real program without a person: dictate, transcribe a file and save a picture of every page.
 
-Usage: screens.py <folder for pictures> <audio file> [dark]
+Usage: screens.py <folder for pictures> <audio file> [dark] [language of the interface]
 """
 
 import json
@@ -12,9 +12,9 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 
-def main(folder: Path, sound: str, dark: bool) -> None:
+def main(folder: Path, sound: str, dark: bool, language: str) -> None:
     """Run the scenario and print what happened as JSON."""
-    from speechpad import updater
+    from speechpad import export, i18n, updater
     from speechpad.app import App
     from speechpad.ui.dialogs import MULTILINE, EntryDialog, NewsDialog
     from speechpad.ui.window import KEYS, Interface, Wizard
@@ -23,7 +23,8 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     qt = QApplication(sys.argv[:1])
     qt.setStyle("Fusion")
     app = App()
-    app.settings.update(wizard_done=True, theme="dark" if dark else "light", check_updates=False)
+    app.settings.update(wizard_done=True, theme="dark" if dark else "light", check_updates=False, ui_language=language)
+    i18n.set_language(language)
     ui = Interface(qt, app)
     report: dict = {"notices": []}
     app.notice.connect(lambda text, kind: report["notices"].append(text))
@@ -70,14 +71,20 @@ def main(folder: Path, sound: str, dark: bool) -> None:
     app.cancel_recording()
     report["cancelled"] = not app.engine.busy and app.status == "ready"
     address = "Toshkent sh., Chilonzor tumani, 12-uy, 45-xonadon"
+    app.change(
+        profiles=[{"exe": "winword.exe", "language": "", "output": "", "alphabet": "cyrillic", "paste": "ctrl_v"}]
+    )
     app.change(snippets=[{"phrase": "manzil", "text": address}, {"phrase": "менің мекенжайым", "text": "Шымкент қ."}])
     for name in KEYS:
         ui.window.open(name)
         page = ui.window.page(name)
         if name == "files":
-            page.open(sound)
-            wait(lambda page=page: not page.job)
-            report["file"] = {"text": page.text.toPlainText(), "words": len(page.words)}
+            page.open([sound, sound, __file__])  # The last one has no sound: it must not stop the queue.
+            wait(lambda: not app.files.busy, 90)
+            lines = app.files.items[0].lines
+            report["files"] = [item.state for item in app.files.items]
+            report["file"] = {"text": page.text.toPlainText(), "words": sum(map(len, lines))}
+            export.save(str(folder / "file.txt"), "txt_time", lines, "file")
         elif name == "models":
             page._bench()
             wait(lambda page=page: page.test.isEnabled())
@@ -136,4 +143,4 @@ def main(folder: Path, sound: str, dark: bool) -> None:
 
 if __name__ == "__main__":
     os.environ.setdefault("QT_SCALE_FACTOR", "1")
-    main(Path(sys.argv[1]), sys.argv[2], "dark" in sys.argv[3:])
+    main(Path(sys.argv[1]), sys.argv[2], "dark" in sys.argv[3:], next((a for a in sys.argv[3:] if a != "dark"), "ru"))

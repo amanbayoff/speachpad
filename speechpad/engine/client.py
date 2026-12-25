@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from speechpad import packs
 from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.engine.worker import main as engine_main
+from speechpad.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ class Engine(QObject):
             return "cpu"
         if not packs.installed(packs.GPU):
             if self.wanted_device == "gpu" and not quiet:
-                self.fallback.emit("Не загружен пакет для видеокарты")
+                self.fallback.emit(tr("Не загружен пакет для видеокарты"))
             return "cpu"
         info = gpu_info()
         problem = self._gpu_error or gpu_problem(info)
@@ -209,11 +210,11 @@ class Engine(QObject):
         log.error("Engine stopped (%s) on %s: %s", kind, self.device, reason)
         if not can_move and kind == "gpu_failed":
             problem = gpu_problem(gpu_info())
-            reason = problem or "Ошибка видеокарты"
+            reason = problem or tr("Ошибка видеокарты")
         self.unload()
         if can_move:
             self._gpu_error = reason or "crash"
-            self.fallback.emit("Ошибка видеокарты")
+            self.fallback.emit(tr("Ошибка видеокарты"))
         else:
             if not self._jobs and kind != "gone":
                 self.broken.emit(reason)
@@ -221,7 +222,7 @@ class Engine(QObject):
                 if job in self._retried or kind in ("fatal", "gpu_failed"):
                     self._retried.discard(job)
                     del self._jobs[job]
-                    self.failed.emit(job, reason or "Модуль распознавания остановился")
+                    self.failed.emit(job, reason or tr("Модуль распознавания остановился"))
                 else:
                     self._retried.add(job)
         if self._jobs:

@@ -3,9 +3,10 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
 from speechpad.app import megabytes
+from speechpad.i18n import tr
 from speechpad.ui.frame import Dialog
 from speechpad.ui.widgets import Choice, button, label, restyle, row
 
@@ -20,7 +21,7 @@ def confirm(parent, title: str, text: str, action: str) -> bool:
     accept = button(action, dialog.accept)
     accept.setObjectName("danger")
     accept.setAutoDefault(False)
-    cancel = button("Отмена", dialog.reject)
+    cancel = button(tr("Отмена"), dialog.reject)
     cancel.setDefault(True)
     dialog.body.addLayout(row(None, accept, cancel))
     cancel.setFocus()
@@ -28,6 +29,7 @@ def confirm(parent, title: str, text: str, action: str) -> bool:
 
 
 MULTILINE = "multiline"
+EDITABLE = "editable"  # `(EDITABLE, suggestions)`: a text that can also be chosen from a list.
 
 
 class EntryDialog(Dialog):
@@ -37,7 +39,7 @@ class EntryDialog(Dialog):
         self,
         parent,
         title: str,
-        fields: list[tuple[str, str, object, list | str | None]],
+        fields: list[tuple[str, str, object, list | tuple | str | None]],
         hint: str = "",
         check: Callable[[dict], str] | None = None,
     ):
@@ -53,6 +55,10 @@ class EntryDialog(Dialog):
             if items == MULTILINE:
                 field = QPlainTextEdit(value, tabChangesFocus=True)
                 field.setFixedHeight(130)
+            elif items and items[0] == EDITABLE:
+                field = QComboBox(editable=True)
+                field.addItems(items[1])
+                field.setCurrentText(value)
             else:
                 field = Choice(items, value, lambda _: None) if items else QLineEdit(value)
             self.fields[key] = field
@@ -62,9 +68,9 @@ class EntryDialog(Dialog):
         self.error = label("", "error", wrap=True)
         self.error.hide()
         self.body.addWidget(self.error)
-        save = button("Сохранить", self._save, primary=True)
+        save = button(tr("Сохранить"), self._save, primary=True)
         save.setDefault(True)
-        self.body.addLayout(row(None, save, button("Отмена", self.reject)))
+        self.body.addLayout(row(None, save, button(tr("Отмена"), self.reject)))
 
     def values(self) -> dict:
         """Return the entered values."""
@@ -74,12 +80,14 @@ class EntryDialog(Dialog):
     def _value(field) -> object:
         if isinstance(field, Choice):
             return field.currentData()
+        if isinstance(field, QComboBox):
+            return field.currentText().strip()
         return (field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text()).strip()
 
     def _save(self) -> None:
         values = self.values()
-        full = all(values.values())
-        problem = (self._check(values) if self._check else "") if full else "Заполните все поля"
+        full = all(value or isinstance(self.fields[key], Choice) for key, value in values.items())
+        problem = (self._check(values) if self._check else "") if full else tr("Заполните все поля")
         if not problem:
             self.accept()
             return
@@ -87,16 +95,16 @@ class EntryDialog(Dialog):
         self.error.show()
         self.adjustSize()
         for field in self.fields.values():
-            if not isinstance(field, Choice):
+            if not isinstance(field, QComboBox):
                 restyle(field, error=not self._value(field))
 
 
 def teach(app, parent, row_id: int, selected: str) -> None:
     """Ask for the right spelling of a word that was selected in a text."""
     seen = " ".join(selected.split()).strip(' .,!?:;…«»"()—-')
-    fields = [("heard", "Сейчас", seen, None), ("write", "Правильно", seen, None)]
-    hint = "Исправленное слово появится в этом тексте и во всех следующих диктовках."
-    dialog = EntryDialog(parent, "Добавить в словарь", fields, hint)
+    fields = [("heard", tr("Сейчас"), seen, None), ("write", tr("Правильно"), seen, None)]
+    hint = tr("Исправленное слово появится в этом тексте и во всех следующих диктовках.")
+    dialog = EntryDialog(parent, tr("Добавить в словарь"), fields, hint)
     if seen:
         dialog.fields["write"].setFocus()
         dialog.fields["write"].selectAll()
@@ -109,15 +117,15 @@ class NewsDialog(Dialog):
     """The changelog."""
 
     def __init__(self, parent, notes: dict[str, list[str]]):
-        super().__init__(parent, "Что нового")
+        super().__init__(parent, tr("Что нового"))
         self.setFixedSize(600, 520)
-        self.body.addWidget(label("Что нового", "title"))
+        self.body.addWidget(label(tr("Что нового"), "title"))
         inside = QWidget()
         inside.setObjectName("scrollBody")
         texts = QVBoxLayout(inside)
         texts.setContentsMargins(0, 0, 8, 0)
         for version, items in notes.items():
-            texts.addWidget(label(f"Версия {version}", "cardTitle"))
+            texts.addWidget(label(tr("Версия {version}", version=version), "cardTitle"))
             for item in items:
                 texts.addWidget(label(f"•  {item}", wrap=True))
             texts.addSpacing(10)
@@ -126,7 +134,7 @@ class NewsDialog(Dialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(inside)
         self.body.addWidget(scroll, 1)
-        close = button("Понятно", self.accept, primary=True)
+        close = button(tr("Понятно"), self.accept, primary=True)
         close.setDefault(True)
         self.body.addLayout(row(None, close))
 
@@ -135,15 +143,19 @@ class UpdateDialog(Dialog):
     """Offers a new version and shows what it changes."""
 
     def __init__(self, parent, update):
-        super().__init__(parent, "Доступно обновление")
+        super().__init__(parent, tr("Доступно обновление"))
         self.setFixedWidth(540)
-        self.body.addWidget(label(f"Доступна версия {update.version}", "title"))
+        self.body.addWidget(label(tr("Доступна версия {version}", version=update.version), "title"))
         self.body.addWidget(
-            label(f"Нужно загрузить {megabytes(update.size)}: только изменённые файлы.", "muted", wrap=True)
+            label(
+                tr("Нужно загрузить {megabytes}: только изменённые файлы.", megabytes=megabytes(update.size)),
+                "muted",
+                wrap=True,
+            )
         )
         for item in [i for items in update.notes.values() for i in items][:8]:
             self.body.addWidget(label(f"•  {item}", wrap=True))
-        accept = button("Обновить", self.accept, primary=True)
+        accept = button(tr("Обновить"), self.accept, primary=True)
         accept.setDefault(True)
         self.body.addSpacing(6)
-        self.body.addLayout(row(None, accept, button("Позже", self.reject)))
+        self.body.addLayout(row(None, accept, button(tr("Позже"), self.reject)))

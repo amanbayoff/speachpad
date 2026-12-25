@@ -38,6 +38,9 @@ _ICONS = {
     "L8.7 17.7L6.7 19.4L4.6 17.3L6.3 15.3L5.6 13.8L3.0 13.5L3.0 10.5L5.6 10.2L6.3 8.7L4.6 6.7L6.7 4.6L8.7 6.3z"
     "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
     "keyboard": "M3 6h18v12H3zM7 10h.1M11 10h.1M15 10h.1M8 14h8",
+    "pen": "M4 20l1-4L16 5l3 3L8 19zM13 20h7",
+    "apps": "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    "spark": "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM18 16v4M16 18h4",
     "globe": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18",
     "storage": "M5 6c0-4 14-4 14 0v12c0 4-14 4-14 0zM5 6c0 4 14 4 14 0M5 12c0 4 14 4 14 0",
     "look": "M4 5h16v11H4zM9 20h6M12 16v4",
@@ -211,6 +214,17 @@ QSlider::sub-page:horizontal:disabled { background: @off; }
 QSlider::handle:horizontal { width: 10px; height: 10px; margin: -8px 0; border-radius: 10px; background: @accent;
     border: 5px solid @surface2; }
 QSlider::handle:horizontal:disabled { background: @off; }
+QListWidget { background: @surface; border: 1px solid @line; border-radius: 4px; outline: none; padding: 4px; }
+QListWidget::item { min-height: 30px; padding-left: 8px; border-radius: 4px; }
+QListWidget::item:hover { background: @surface2; }
+QListWidget::item:selected { background: @subtle; color: @text; }
+QDateEdit { background: @surface; border: 1px solid @line; border-bottom-color: @edge; border-radius: 4px;
+    padding: 0 8px; min-height: 30px; min-width: 110px; }
+QDateEdit::drop-down { border: none; width: 24px; }
+QDateEdit::down-arrow { image: url(@chevron); width: 12px; height: 12px; }
+QCalendarWidget QWidget { background: @surface; alternate-background-color: @surface2; }
+QCalendarWidget QAbstractItemView { selection-background-color: @accent; selection-color: @on; }
+QCalendarWidget QAbstractItemView:disabled { color: @off; }
 QTableWidget { background: @surface; border: 1px solid @line; border-radius: 4px; gridline-color: transparent;
     outline: none; }
 QTableWidget::item { padding: 0 10px; border-bottom: 1px solid @line; }

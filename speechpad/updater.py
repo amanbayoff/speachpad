@@ -19,6 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from speechpad import VERSION, net
+from speechpad.i18n import tr
 from speechpad.paths import data_dir
 from speechpad.recovery import JOURNAL, OLD
 
@@ -97,7 +98,7 @@ def _unpack(data: bytes, size: int) -> bytes:
     """Decompress, but never produce more than the announced size."""
     result = lzma.LZMADecompressor(memlimit=256 << 20).decompress(data, max_length=size + 1)
     if len(result) != size:
-        raise net.DownloadError("Файл обновления повреждён")
+        raise net.DownloadError(tr("Файл обновления повреждён"))
     return result
 
 
@@ -140,10 +141,10 @@ def download(update: Update, progress=lambda done, total: None, stop: threading.
             try:
                 ready.write_bytes(_unpack(packed.read_bytes(), info["size"]))
             except lzma.LZMAError as error:
-                raise net.DownloadError("Файл обновления повреждён") from error
+                raise net.DownloadError(tr("Файл обновления повреждён")) from error
             if net.sha256(ready) != info["sha256"]:
                 ready.unlink()
-                raise net.DownloadError("Файл обновления повреждён")
+                raise net.DownloadError(tr("Файл обновления повреждён"))
             packed.unlink()
         before += info["packed"]
         progress(before, update.size)
@@ -262,7 +263,7 @@ class Updater(QObject):
             self.update = check(self.folder) if self.folder else None
             return (self.found, self.update) if self.update else (self.up_to_date,)
 
-        self._start(work, "Не удалось проверить обновления. Проверьте интернет.")
+        self._start(work, tr("Не удалось проверить обновления. Проверьте интернет."))
 
     def download(self) -> None:
         """Download the version that was found."""
@@ -272,7 +273,7 @@ class Updater(QObject):
             self.staging = download(self.update, report, self._stop)
             return self.ready, self.update
 
-        self._start(work, "Не удалось загрузить обновление.")
+        self._start(work, tr("Не удалось загрузить обновление."))
 
     def cancel(self) -> None:
         """Stop the download."""

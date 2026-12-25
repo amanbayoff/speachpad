@@ -10,21 +10,25 @@ import psutil
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from speechpad import VERSION, audio, packs, updater
+from speechpad import VERSION, ai, audio, i18n, packs, updater
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
+from speechpad.files import FileQueue
 from speechpad.history import History
+from speechpad.i18n import tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir, models_folder
+from speechpad.player import Player
 from speechpad.preview import Preview
 from speechpad.text.commands import apply_dictionary
 from speechpad.text.pipeline import finish, plain, spelling
-from speechpad.win import desktop
-from speechpad.win.hotkey import Hotkey
+from speechpad.win import desktop, secret, volume
+from speechpad.win.hotkey import SLOTS, Hotkey, parse
 
 log = logging.getLogger(__name__)
 MIN_SECONDS = 0.3
 PREVIEW_MS = 1000  # How often the text on the screen follows the speech.
+DUCK_MS = 250  # The start signal is heard before the other sounds become quieter.
 MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
 
 
@@ -32,6 +36,7 @@ MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
 class _Job:
     window: int = 0
     audio: object = None
+    settings: dict = field(default_factory=dict)  # The common settings with those of the program or the hotkey.
     done: object = None  # A test recording gives its text and a note to this function and to nobody else.
 
 
@@ -65,6 +70,7 @@ class App(QObject):
     def __init__(self):
         super().__init__()
         self.settings = Settings()
+        i18n.set_language(self.settings["ui_language"])
         self.history = History()
         self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
         self.recorder = audio.Recorder()
@@ -73,6 +79,10 @@ class App(QObject):
         self.installer = packs.Installer()
         self.updater = updater.Updater(updater.program_folder())
         self.hotkey = Hotkey()
+        self.ducker = volume.Ducker()
+        self.player = Player()
+        self.files = FileQueue(self)
+        self.assistant = ai.Assistant()
         self.last = Last()
         self.cpu_only_reason = ""
         self._jobs: dict[int, _Job] = {}
@@ -81,6 +91,7 @@ class App(QObject):
         self._preview_job = 0
         self._held = False  # The recording lasts as long as the hotkey is held.
         self._again: dict[int, tuple[int, str]] = {}
+        self._corrections: dict[int, tuple] = {}  # Texts that wait for the answer of the assistant.
 
         self.engine.state_changed.connect(self._on_engine_state)
         self.engine.result.connect(self._on_result)
@@ -90,6 +101,9 @@ class App(QObject):
         self.engine.broken.connect(self._on_broken)
         self.engine.file_done.connect(self._on_file_done)
         self.hotkey.pressed.connect(self._on_hotkey)
+        self.hotkey.second.connect(lambda: self._on_hotkey(second=True))
+        self.hotkey.paste.connect(self.paste_last)
+        self.assistant.done.connect(self._on_corrected)
         self.hotkey.escape.connect(self.cancel_recording)
         self.installer.finished.connect(self._on_pack)
         self.updater.found.connect(self._update_checked)
@@ -100,6 +114,7 @@ class App(QObject):
         self._watch_timer = QTimer(self, interval=3000, timeout=self._watch)
         self._update_timer = QTimer(self, interval=6 * 3600_000, timeout=self._check_updates_if_due)
         self._preview_timer = QTimer(self, singleShot=True, timeout=self._ask_preview)
+        self._duck_timer = QTimer(self, singleShot=True, timeout=self._duck)
         self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
 
     # Recording ---------------------------------------------------------------------------------
@@ -111,11 +126,13 @@ class App(QObject):
 
     @property
     def status(self) -> str:
-        """`recording`, `working`, `loading`, `missing` or `ready`."""
+        """`recording`, `working`, `correcting`, `loading`, `missing` or `ready`."""
         if self.recording:
             return "recording"
         if self._jobs:
             return "loading" if self.engine.state == LOADING else "working"
+        if self._corrections:
+            return "correcting"
         if self.engine.state == LOADING:
             return "loading"
         return "ready" if self.engine.model_ready else "missing"
@@ -124,13 +141,40 @@ class App(QObject):
         """The big button: start or stop."""
         self.stop_recording() if self.recording else self.start_recording()
 
-    def _on_hotkey(self) -> None:
+    def _on_hotkey(self, second: bool = False) -> None:
         if self.settings["hotkey_mode"] == "hold" and not self.recording:
-            self._held = self.start_recording()
+            self._held = self.start_recording(second=second)
+        elif second and not self.recording:
+            self.start_recording(second=True)
         else:
             self.toggle()
 
-    def start_recording(self, done=None) -> bool:
+    def profile(self, window: int) -> dict | None:
+        """Return the profile of the program that owns a window."""
+        if not (self.settings["profiles_enabled"] and self.settings["profiles"] and window):
+            return None
+        name = desktop.program(window)
+        return next((p for p in self.settings["profiles"] if name and p["exe"].strip().lower() == name), None)
+
+    def settings_for(self, window: int, second: bool = False) -> dict:
+        """Return the settings of one recording. The second hotkey is stronger than the profile of the program."""
+        result, wishes = dict(self.settings), []
+        if profile := self.profile(window):
+            wishes.append((profile["language"], profile["output"], profile["alphabet"]))
+        if second:
+            wishes.append((self.settings["hotkey2_language"], self.settings["hotkey2_output"], ""))
+        for language, output, alphabet in wishes:
+            if language == "auto":
+                result.update(auto_language=True, languages=self.settings["languages"])
+            elif language:
+                result.update(auto_language=False, language=language, languages=[language])
+            if output:
+                result["output"] = output
+            if alphabet:
+                result["uz_alphabet"] = alphabet
+        return result
+
+    def start_recording(self, done=None, second: bool = False) -> bool:
         """Turn the microphone on. The model loads at the same time if it is not in memory.
 
         A test recording (with `done`) also works without a model: then it checks only the microphone.
@@ -142,8 +186,11 @@ class App(QObject):
             self.model_needed.emit()
             return False
         audio.stop_playing()
+        self.player.pause()
         window = desktop.foreground()
-        self._target = _Job(window=0 if desktop.is_ours(window) else window, done=done)
+        window = 0 if desktop.is_ours(window) else window
+        chosen = dict(self.settings) if done else self.settings_for(window, second)
+        self._target = _Job(window=window, done=done, settings=chosen)
         try:
             self.recorder.start(self.settings["microphone"])
         except audio.MicrophoneError as error:
@@ -157,10 +204,12 @@ class App(QObject):
             self.hotkey.watch_escape()
         if self.settings["sound"]:
             audio.signal("start")
+        if self.settings["duck_audio"]:
+            self._duck_timer.start(DUCK_MS if self.settings["sound"] else 0)
         self._record_timer.start()
         self._drop_preview()
         if self.settings["preview"] and self.settings["indicator"] and not done:
-            self._preview = Preview(lambda raw: plain(raw, self.settings))
+            self._preview = Preview(lambda raw: plain(raw, chosen))
             self._preview_timer.start(PREVIEW_MS)
         log.info("Recording started, engine: %s", self.engine.state)
         self.status_changed.emit()
@@ -175,35 +224,44 @@ class App(QObject):
         job = self._target
         if len(samples) < MIN_SECONDS * audio.RATE:
             if job.done:
-                job.done("", "Запись слишком короткая. Повторите и говорите чуть дольше.")
+                job.done("", tr("Запись слишком короткая. Повторите и говорите чуть дольше."))
             elif held:
-                self.notice.emit("Удерживайте клавишу, пока говорите", "info")
+                self.notice.emit(tr("Удерживайте клавишу, пока говорите"), "info")
             self._restart_unload_timer()
         elif not self.engine.model_ready:  # Only a test starts without a model.
             if audio.heard(samples):
-                note = "Микрофон работает, звук слышен. Текст появится здесь после загрузки модели."
+                note = tr("Микрофон работает, звук слышен. Текст появится здесь после загрузки модели.")
             else:
-                note = "Звук не обнаружен. Проверьте, что выбран нужный микрофон и он не выключен."
+                note = tr("Звук не обнаружен. Проверьте, что выбран нужный микрофон и он не выключен.")
             if job.done:
                 job.done("", note)
         else:
-            if self.settings["audio_days"] and not job.done:
+            if self.settings["save_history"] and not job.done:
                 job.audio = self.history.new_audio_path()
             number = self.engine.dictate(
-                samples.tobytes(), self.language_code(), self.settings["output"] == "e2e", str(job.audio or "") or None
+                samples.tobytes(),
+                self.language_code(job.settings),
+                job.settings["output"] == "e2e",
+                str(job.audio or "") or None,
             )
             self._jobs[number] = job
         if not self._jobs:
             self._drop_preview()
         self.status_changed.emit()
 
+    def _duck(self) -> None:
+        if self.recording:
+            self.ducker.lower(self.settings["duck_level"])
+
     def _end_recording(self):
         self._held = False
+        self._duck_timer.stop()
         self._record_timer.stop()
         self._preview_timer.stop()
         self._preview_job = 0  # An answer that is still on its way is too late.
         self.hotkey.release_escape()
         samples = self.recorder.stop()
+        self.ducker.restore()
         if self.settings["sound"]:
             audio.signal("stop")
         return samples
@@ -216,8 +274,8 @@ class App(QObject):
         self._drop_preview()
         log.info("Recording cancelled")
         if self._target.done:
-            self._target.done("", "Запись отменена")
-        self.notice.emit("Запись отменена, текст не вставлен", "info")
+            self._target.done("", tr("Запись отменена"))
+        self.notice.emit(tr("Запись отменена, текст не вставлен"), "info")
         self._restart_unload_timer()
         self.status_changed.emit()
 
@@ -225,10 +283,10 @@ class App(QObject):
         if self._held and not self.hotkey.is_down():
             self.stop_recording()
         elif self.recorder.lost:
-            self.notice.emit("Микрофон отключён. Запись остановлена.", "error")
+            self.notice.emit(tr("Микрофон отключён. Запись остановлена."), "error")
             self.stop_recording()
         elif self.recorder.seconds > MAX_SECONDS:
-            self.notice.emit("Запись длилась час и остановлена автоматически", "warning")
+            self.notice.emit(tr("Запись длилась час и остановлена автоматически"), "warning")
             self.stop_recording()
         self.status_changed.emit()
 
@@ -248,7 +306,8 @@ class App(QObject):
             return
         samples = self._preview.next_samples(self.recorder) if self.engine.state == READY else b""
         if samples:
-            self._preview_job = self.engine.preview(samples, self.language_code(), self.settings["output"] == "e2e")
+            chosen = self._target.settings
+            self._preview_job = self.engine.preview(samples, self.language_code(chosen), chosen["output"] == "e2e")
         if not self._preview_job:  # The model is loading or works on a file.
             self._preview_timer.start(PREVIEW_MS)
 
@@ -261,9 +320,10 @@ class App(QObject):
         self._preview_timer.start(round(max(PREVIEW_MS - 1000 * took, 2000 * took)))
         self.status_changed.emit()
 
-    def language_code(self) -> str:
+    def language_code(self, settings: dict | None = None) -> str:
         """What the model is told about the language: one code or all enabled ones."""
-        chosen = self.settings["languages"] if self.settings["auto_language"] else [self.settings["language"]]
+        settings = settings or self.settings
+        chosen = settings["languages"] if settings["auto_language"] else [settings["language"]]
         return "auto" if len(chosen) == len(LANGUAGES) else "-".join(chosen)
 
     # Results -----------------------------------------------------------------------------------
@@ -277,43 +337,84 @@ class App(QObject):
         if not self.recording:  # Else it already belongs to the next recording.
             self._drop_preview()
         if job.done:
-            job.done(plain(raw, self.settings), "")
+            job.done(plain(raw, job.settings), "")
             self.status_changed.emit()
             return
-        result = finish(raw, self.settings)
+        result = finish(raw, job.settings, lambda: QGuiApplication.clipboard().text())
         if result.action == "undo":
             self.undo()
         elif result.action == "copy":
             self.copy_last()
+        elif result.text and self.settings["ai_enabled"] and self.settings["ai_model"] and not result.saved:
+            self._corrections[number] = (job, result)
+            self.assistant.ask(number, result.text, self.settings, secret.load())
         elif result.text:
-            self.last.text, self.last.at, self.last.lang = result.text, datetime.now(), result.lang
-            self._type(result.text, job.window)
-            self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
-            self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
-            self.result_ready.emit(result.text)
-            self.history_changed.emit()
+            self._deliver(job, result)
+        elif result.saved:
+            self.notice.emit(tr("Фрагмент пуст: в буфере обмена нет текста"), "info")
         else:
-            self.notice.emit("Речь не распознана", "info")
+            self.notice.emit(tr("Речь не распознана"), "info")
         self.status_changed.emit()
 
-    def _type(self, text: str, window: int) -> None:
+    def _on_corrected(self, number: int, text: str, problem: str) -> None:
+        waiting = self._corrections.pop(number, None)
+        if waiting is None:
+            return
+        job, result = waiting
+        result.text = text
+        self._deliver(job, result)
+        if problem:
+            self.notice.emit(tr("ИИ не исправил текст: {problem}. Вставлен обычный текст.", problem=problem), "warning")
+        self.status_changed.emit()
+
+    def _deliver(self, job: _Job, result) -> None:
+        """Type a finished text and remember it."""
+        self.last.text, self.last.at, self.last.lang = result.text, datetime.now(), result.lang
+        self._type(result.text, job.window)
+        self.last.row = 0
+        if self.settings["save_history"]:
+            self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
+        else:
+            self.history.count(result.words)
+        self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
+        self.result_ready.emit(result.text)
+        self.history_changed.emit()
+
+    def _type(self, text: str, window: int) -> bool:
         """Put the text where the cursor is now. Inside our own window the page shows it instead."""
         now = desktop.foreground()
         if desktop.is_ours(now) and window and desktop.activate(window):
             now = window
         if not now or desktop.is_ours(now):
-            return
+            return False
         typed = self.last.typed
         if text[0] in ".,!?:;\n" and typed and typed[-1].window == now and typed[-1].text.endswith(" "):
             desktop.erase(1)
             typed[-1].text = typed[-1].text[:-1]
-        if not text.endswith("\n"):
+        if self.settings["add_space"] and not text.endswith("\n"):
             text += " "  # The next phrase continues after a space.
-        if desktop.insert(text):
+        profile = self.profile(now)
+        with_shift = profile is not None and profile["paste"] == "ctrl_shift_v"
+        if desktop.insert(text, with_shift, self.settings["restore_clipboard"]):
             typed.append(_Typed(now, text))
             del typed[:-20]
         else:
-            self.notice.emit("Windows не разрешила вставку. Текст можно скопировать в окне программы.", "error")
+            self.notice.emit(tr("Windows не разрешила вставку. Текст можно скопировать в окне программы."), "error")
+        return True
+
+    def paste_last(self) -> None:
+        """Put the last text where the cursor is once more. After a new start it comes from the history."""
+        if self.recording:
+            return
+        text = self.last.text
+        if not text and (rows := self.history.search(limit=1)):
+            text = rows[0]["text"]
+        if not text:
+            self.notice.emit(tr("Пока нет текста, который можно вставить ещё раз"), "info")
+        elif self._type(text, 0):
+            self.status_changed.emit()
+        else:
+            self.notice.emit(tr("Поставьте курсор в другую программу и нажмите клавишу ещё раз"), "info")
 
     @property
     def can_undo(self) -> bool:
@@ -326,7 +427,7 @@ class App(QObject):
             return
         typed = self.last.typed.pop()
         if desktop.foreground() != typed.window and not desktop.activate(typed.window):
-            self.notice.emit("Окно, куда был вставлен текст, закрыто", "info")
+            self.notice.emit(tr("Окно, куда был вставлен текст, закрыто"), "info")
         else:
             desktop.erase(len(typed.text))
         self.status_changed.emit()
@@ -343,15 +444,21 @@ class App(QObject):
             self._drop_preview()  # A preview that fails is not worth a message.
         if job is not None or again:
             if job and job.done:
-                job.done("", f"Не удалось распознать речь: {message}")
-            self.notice.emit(f"Не удалось распознать речь: {message}.{self._advice()}", "error")
+                job.done("", tr("Не удалось распознать речь: {message}", message=message))
+            self.notice.emit(
+                tr("Не удалось распознать речь: {message}.{advice}", message=message, advice=self._advice()), "error"
+            )
         if again:
             self.history_changed.emit()
         self.status_changed.emit()
 
     def _advice(self) -> str:
         """The way out when the only model is the one for the video card and it does not start."""
-        return " Модель для процессора можно загрузить в «Настройки → Модели и память»." if self.engine.gpu_only else ""
+        return (
+            tr(" Модель для процессора можно загрузить в «Настройки → Модели и память».")
+            if self.engine.gpu_only
+            else ""
+        )
 
     # History -----------------------------------------------------------------------------------
 
@@ -386,9 +493,9 @@ class App(QObject):
             self.history.change(row_id, result.text, result.lang)
             if row_id == self.last.row:
                 self.last.text = result.text
-            self.notice.emit("Запись распознана заново", "info")
+            self.notice.emit(tr("Запись распознана заново"), "info")
         else:
-            self.notice.emit("Речь не распознана, прежний текст сохранён", "info")
+            self.notice.emit(tr("Речь не распознана, прежний текст сохранён"), "info")
         self.history_changed.emit()
 
     def clear_history(self) -> None:
@@ -399,9 +506,9 @@ class App(QObject):
         self.history_changed.emit()
         self.status_changed.emit()
         if left:
-            self.notice.emit(f"Не удалось удалить файлов: {left}. Они заняты другой программой.", "error")
+            self.notice.emit(tr("Не удалось удалить файлов: {left}. Они заняты другой программой.", left=left), "error")
         else:
-            self.notice.emit("История очищена", "info")
+            self.notice.emit(tr("История очищена"), "info")
 
     def teach_word(self, row_id: int, seen: str, write: str) -> None:
         """Remember the right spelling of a word and correct the text where it was noticed."""
@@ -415,7 +522,7 @@ class App(QObject):
         if row_id == self.last.row:
             self.last.text = text
         self.history_changed.emit()
-        self.notice.emit("Слово добавлено в словарь", "info")
+        self.notice.emit(tr("Слово добавлено в словарь"), "info")
 
     # Model in memory ---------------------------------------------------------------------------
 
@@ -434,14 +541,14 @@ class App(QObject):
     def free_memory(self) -> None:
         """The button "free memory now"."""
         if self.in_use:
-            self.notice.emit("Сейчас идёт распознавание. Память освободится после него.", "info")
+            self.notice.emit(tr("Сейчас идёт распознавание. Память освободится после него."), "info")
         else:
             self.engine.unload()
 
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        return self.recording or self.engine.busy
+        return self.recording or self.engine.busy or self.files.busy or bool(self._corrections)
 
     def _on_engine_state(self, state: str) -> None:
         if state == READY:
@@ -485,10 +592,10 @@ class App(QObject):
 
     def _on_fallback(self, reason: str) -> None:
         self.cpu_only_reason = reason
-        self.notice.emit("GPU недоступен. Выполнено переключение на CPU.\n" + reason, "warning")
+        self.notice.emit(tr("GPU недоступен. Выполнено переключение на CPU.\n") + reason, "warning")
 
     def _on_broken(self, reason: str) -> None:
-        self.notice.emit(f"Модель не запустилась: {reason}.{self._advice()}", "error")
+        self.notice.emit(tr("Модель не запустилась: {reason}.{advice}", reason=reason, advice=self._advice()), "error")
 
     def _on_pack(self, key: str) -> None:
         if key == packs.GPU.key:
@@ -501,6 +608,8 @@ class App(QObject):
 
     def change(self, **values) -> None:
         """Save settings and apply them at once."""
+        if "ui_language" in values:
+            i18n.set_language(values["ui_language"])
         self.settings.change(**values)
         if "device" in values:
             self.engine.set_device(values["device"])
@@ -518,35 +627,57 @@ class App(QObject):
         current = self.settings["language"]
         self.change(languages=languages, language=current if current in languages else languages[0])
 
-    def set_hotkey(self, text: str) -> str:
-        """Try a new hotkey. Returns an error text or an empty string."""
-        if not text:
-            return "Нужна клавиша F1–F24 или сочетание с Ctrl, Alt или Win"
-        if self.hotkey.register(text) or sys.platform != "win32":
-            self.change(hotkey=text)
+    def set_hotkey(self, text: str, slot: str = "hotkey") -> str:
+        """Try a new hotkey for a slot. Returns an error text or an empty string."""
+        if not parse(text):
+            return tr("Нужна клавиша F1–F24 или сочетание с Ctrl, Alt или Win")
+        if any(parse(self.settings[other]) == parse(text) for other in SLOTS if other != slot):
+            return tr("{key} уже выбрана для другого действия программы", key=text)
+        if self.hotkey.register(text, slot) or sys.platform != "win32":
+            self.change(**{slot: text})
             return ""
-        self.hotkey.register(self.settings["hotkey"])
-        return f"{text} уже занято другой программой"
+        self.hotkey.register(self.settings[slot], slot)
+        return tr("{key} уже занята другой программой", key=text)
+
+    def drop_hotkey(self, slot: str) -> None:
+        """Turn an additional hotkey off."""
+        self.hotkey.unregister(slot)
+        self.change(**{slot: ""})
+
+    def register_hotkeys(self) -> list[str]:
+        """Take all chosen hotkeys. Returns those that another program holds."""
+        busy = []
+        for slot in SLOTS:
+            text = self.settings[slot]
+            if not text:
+                self.hotkey.unregister(slot)
+            elif not self.hotkey.register(text, slot) and sys.platform == "win32":
+                busy.append(text)
+        return busy
+
+    def _take_hotkeys(self) -> None:
+        for key in self.register_hotkeys():
+            self.notice.emit(
+                tr("Клавиша {key} занята. Выберите другую в «Настройки → Горячие клавиши».", key=key), "error"
+            )
 
     def import_settings(self, path: str) -> None:
         """Load settings from a file. Raises `ValueError`."""
-        done = self.settings["wizard_done"]
+        # A file from somebody else must not decide where the texts are sent.
+        keep = {k: v for k, v in self.settings.items() if k.startswith("ai_")}
+        keep["wizard_done"] = self.settings["wizard_done"]
         self.settings.import_from(path)
-        self.settings["wizard_done"] = done or self.settings["wizard_done"]
-        self.settings.save()
+        self.settings.change(**keep)
+        i18n.set_language(self.settings["ui_language"])
         self.engine.set_device(self.settings["device"])
-        if not self.hotkey.register(self.settings["hotkey"]) and sys.platform == "win32":
-            self.notice.emit(f"Клавиша {self.settings['hotkey']} занята. Выберите другую.", "error")
+        self._take_hotkeys()
         self.settings_changed.emit()
 
     # Start and end -----------------------------------------------------------------------------
 
     def started(self) -> None:
         """Called once the window exists."""
-        if not self.hotkey.register(self.settings["hotkey"]) and sys.platform == "win32":
-            self.notice.emit(
-                f"Клавиша {self.settings['hotkey']} занята. Выберите другую в «Настройки → Диктовка».", "error"
-            )
+        self._take_hotkeys()
         if self.settings["load"] == "start":
             self.load_model()
         QTimer.singleShot(5000, self._check_updates_if_due)
@@ -570,7 +701,7 @@ class App(QObject):
         try:
             updater.apply(folder, staging, update)
         except OSError:
-            self.notice.emit("Не удалось заменить файлы. Прежняя версия сохранена.", "error")
+            self.notice.emit(tr("Не удалось заменить файлы. Прежняя версия сохранена."), "error")
             return False
         updater.restart(folder)
         return True
@@ -589,6 +720,8 @@ class App(QObject):
     def close(self) -> None:
         """Release everything."""
         self.recorder.stop()
+        self.ducker.restore()
+        self.player.stop()
         self.hotkey.release_escape()
         self.installer.cancel()
         self.updater.cancel()
@@ -598,7 +731,7 @@ class App(QObject):
 
 
 def megabytes(size: float) -> str:
-    """Format a size in Russian."""
+    """Format a size."""
     if size >= 1000 * 2**20:
-        return f"{size / 2**30:.1f}".replace(".", ",") + " ГБ"
-    return f"{max(1, math.ceil(size / 2**20))} МБ"
+        return f"{size / 2**30:.1f}".replace(".", ",") + " " + tr("ГБ")
+    return f"{max(1, math.ceil(size / 2**20))} " + tr("МБ")

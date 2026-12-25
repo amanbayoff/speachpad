@@ -6,12 +6,14 @@ import sys
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QGuiApplication
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QMainWindow,
     QMenu,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
@@ -20,17 +22,20 @@ from PySide6.QtWidgets import (
 )
 
 from speechpad import APP_NAME, packs
+from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.ui import theme
 from speechpad.ui.dialogs import NewsDialog, UpdateDialog
+from speechpad.ui.files_page import FilesPage
 from speechpad.ui.frame import Dialog, Framed
 from speechpad.ui.glass import Glass, Roll
-from speechpad.ui.pages import ConverterPage, FilesPage, HistoryPage, HomePage, StatsPage
+from speechpad.ui.list_pages import CommandsPage, LanguagesPage, ProfilesPage
+from speechpad.ui.pages import ConverterPage, HistoryPage, HomePage, StatsPage
 from speechpad.ui.settings_pages import (
     HOTKEY_MODES,
     AboutPage,
-    CommandsPage,
+    AiPage,
     DictationPage,
-    LanguagesPage,
+    HotkeysPage,
     LookPage,
     MicrophonePage,
     MicrophoneTest,
@@ -52,11 +57,14 @@ MAIN = [
     ("stats", "Статистика", "chart", StatsPage),
 ]
 SETTINGS = [
-    ("dictation", "Диктовка", "keyboard", DictationPage),
+    ("dictation", "Диктовка", "pen", DictationPage),
+    ("hotkeys", "Горячие клавиши", "keyboard", HotkeysPage),
     ("languages", "Языки и текст", "globe", LanguagesPage),
-    ("microphone", "Микрофон", "mic", MicrophonePage),
-    ("models", "Модели и память", "chip", ModelsPage),
     ("commands", "Команды и словарь", "command", CommandsPage),
+    ("profiles", "Профили программ", "apps", ProfilesPage),
+    ("microphone", "Микрофон и звук", "mic", MicrophonePage),
+    ("models", "Модели и память", "chip", ModelsPage),
+    ("ai", "Исправление ИИ", "spark", AiPage),
     ("storage", "Хранение данных", "storage", StoragePage),
     ("look", "Вид и запуск", "look", LookPage),
     ("about", "О программе", "info", AboutPage),
@@ -85,8 +93,17 @@ class MainWindow(Framed, QMainWindow):
         rows.addLayout(layout, 1)
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(240)
-        menu = QVBoxLayout(side)
+        side.setFixedWidth(266)
+        around = QVBoxLayout(side)
+        around.setContentsMargins(0, 0, 0, 0)
+        self.menu = QScrollArea(widgetResizable=True)  # A low window shows a part of the entries.
+        self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.menu.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        entries = QWidget()
+        entries.setObjectName("scrollBody")
+        self.menu.setWidget(entries)
+        around.addWidget(self.menu)
+        menu = QVBoxLayout(entries)
         menu.setContentsMargins(8, 4, 8, 10)
         menu.setSpacing(2)
         self.stack = QStackedWidget()
@@ -97,13 +114,13 @@ class MainWindow(Framed, QMainWindow):
         children = QVBoxLayout(self.children_box)
         children.setContentsMargins(0, 0, 0, 0)
         children.setSpacing(2)
-        self.settings_button = Button("  Настройки")
+        self.settings_button = Button(tr("  Настройки"))
         self.settings_button.setObjectName("nav")
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.clicked.connect(self._open_settings)
         for index, (_, title, picture, _) in enumerate(PAGES):
             child = index >= len(MAIN)
-            item = NavButton(title, picture, child)
+            item = NavButton(tr(title), picture, child)
             self.group.addButton(item, index)
             (children if child else menu).addWidget(item)
             self.stack.addWidget(QWidget())
@@ -163,11 +180,16 @@ class MainWindow(Framed, QMainWindow):
         self.children_box.setVisible(inside)
         self.stack.setCurrentIndex(index)
         self.group.button(index).setChecked(True)
+        QTimer.singleShot(0, self._reveal)
         self.paint_icons()
         if previous >= 0:
             self.pages[previous].hidden()
         if self.isVisible():
             page.shown()
+
+    def _reveal(self) -> None:
+        """Scroll the menu so that the chosen entry is visible."""
+        self.menu.ensureWidgetVisible(self.group.button(self.current), 0, 12)
 
     def show_front(self) -> None:
         """Show the window above the others."""
@@ -215,26 +237,29 @@ class Wizard(Dialog):
     STEPS = ("Модель", "Микрофон", "Клавиша", "Пробная запись")
 
     def __init__(self, app, parent=None):
-        super().__init__(parent, f"{APP_NAME} — первый запуск")
+        super().__init__(parent, tr("{app_name} — первый запуск", app_name=APP_NAME))
         self.app = app
         self.setFixedSize(700, 580)
         layout = self.body
         layout.setSpacing(14)
-        self.pills = [label(f"{i}  {name}", "pill") for i, name in enumerate(self.STEPS, 1)]
+        self.pills = [label(f"{i}  {tr(name)}", "pill") for i, name in enumerate(self.STEPS, 1)]
         layout.addLayout(row(None, *self.pills, None))
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
+        self.again = False  # The language was changed: the interface shows a new wizard.
+        self.language = Choice(list(UI_LANGUAGES.items()), app.settings["ui_language"], self._language, width=130)
+        self.language.setAccessibleName(tr("Язык интерфейса"))
         self.count = label("", "muted")
-        self.back = button("Назад", lambda: self._go(self.stack.currentIndex() - 1))
-        self.skip = button("Пропустить", self._next)
-        self.next = button("Далее  →", self._next, primary=True)
-        layout.addLayout(row(self.back, self.skip, None, self.count, None, self.next))
+        self.back = button(tr("Назад"), lambda: self._go(self.stack.currentIndex() - 1))
+        self.skip = button(tr("Пропустить"), self._next)
+        self.next = button(tr("Далее  →"), self._next, primary=True)
+        layout.addLayout(row(self.language, self.back, self.skip, None, self.count, None, self.next))
 
         ready = app.engine.model_ready  # An offline setup brings the model with it.
         model = self._step(
-            "Модель уже установлена" if ready else "Загрузите модель",
-            "Она распознаёт речь прямо на этом компьютере. "
-            + ("Интернет не нужен." if ready else "Интернет нужен только сейчас."),
+            tr("Модель уже установлена") if ready else tr("Загрузите модель"),
+            tr("Она распознаёт речь прямо на этом компьютере. ")
+            + (tr("Интернет не нужен.") if ready else tr("Интернет нужен только сейчас.")),
         )
         self.models = model_rows(app)
         for item in self.models:
@@ -242,34 +267,45 @@ class Wizard(Dialog):
             card.add(item)
             model.addWidget(card)
         if len(self.models) > 1:
-            choice = "Достаточно одной модели, любой из двух. Вторую можно загрузить позже в настройках."
+            choice = tr("Достаточно одной модели, любой из двух. Вторую можно загрузить позже в настройках.")
             model.addWidget(label(choice, "muted", wrap=True))
         model.addStretch(1)
-        microphone = self._step("Выберите микрофон", "Это устройство будет использоваться для распознавания речи.")
+        microphone = self._step(
+            tr("Выберите микрофон"), tr("Это устройство будет использоваться для распознавания речи.")
+        )
         self.microphone = MicrophoneTest(app, record=False)
         microphone.addWidget(self.microphone)
         microphone.addStretch(1)
-        key = self._step("Назначьте клавишу", "Она включает запись в любой программе.")
+        key = self._step(tr("Назначьте клавишу"), tr("Она включает запись в любой программе."))
         self.key_error = label("", "error", wrap=True)
         self.key_error.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.key = hotkey_field(app, self.key_error)
         key.addWidget(self.key, 0, Qt.AlignmentFlag.AlignHCenter)
-        key.addWidget(label("Щёлкните по полю и нажмите нужные клавиши", "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
+        key.addWidget(label(tr("Щёлкните по полю и нажмите нужные клавиши"), "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
         key.addWidget(self.key_error)
         self.mode = Choice(
-            HOTKEY_MODES, app.settings["hotkey_mode"], lambda value: app.change(hotkey_mode=value), width=280
+            [(key, tr(title)) for key, title in HOTKEY_MODES],
+            app.settings["hotkey_mode"],
+            lambda value: app.change(hotkey_mode=value),
+            width=280,
         )
-        self.mode.setAccessibleName("Способ записи")
+        self.mode.setAccessibleName(tr("Способ записи"))
         key.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignHCenter)
-        key.addWidget(label("Во время записи Esc отменяет её", "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
+        key.addWidget(label(tr("Во время записи Esc отменяет её"), "muted"), 0, Qt.AlignmentFlag.AlignHCenter)
         key.addStretch(1)
-        test = self._step("Попробуйте", "Скажите что-нибудь на узбекском, казахском или русском.")
+        test = self._step(tr("Попробуйте"), tr("Скажите что-нибудь на узбекском, казахском или русском."))
         self.test = MicrophoneTest(app, choose=False)
         test.addWidget(self.test)
         test.addStretch(1)
         app.installer.finished.connect(self._model_arrived)
         self._go(0)
         (self.next if ready else self.models[0].load).setFocus()
+
+    def _language(self, code: str) -> None:
+        if code != self.app.settings["ui_language"]:
+            self.again = True
+            self.app.change(ui_language=code)
+            self.reject()
 
     def _step(self, title: str, text: str) -> QVBoxLayout:
         page = QWidget()
@@ -287,7 +323,7 @@ class Wizard(Dialog):
         self.stack.setCurrentIndex(index)
         for number, pill in enumerate(self.pills):
             restyle(pill, current=number == index, done=number < index)
-        self.count.setText(f"Шаг {index + 1} из {len(self.STEPS)}")
+        self.count.setText(tr("Шаг {value} из {len}", value=index + 1, len=len(self.STEPS)))
         if index in (1, 3):
             (self.microphone if index == 1 else self.test).fill()
         if index == 3:
@@ -304,9 +340,10 @@ class Wizard(Dialog):
         index = self.stack.currentIndex()
         ready = self.app.engine.model_ready
         self.back.setVisible(index > 0)
+        self.language.setVisible(index == 0 and self.app.installer.current is None)
         self.skip.setVisible(index == 0 and not ready)
         self.next.setEnabled(index > 0 or ready)
-        self.next.setText("Готово" if index == len(self.STEPS) - 1 else "Далее  →")
+        self.next.setText(tr("Готово") if index == len(self.STEPS) - 1 else tr("Далее  →"))
 
     def _next(self) -> None:
         index = self.stack.currentIndex() + 1
@@ -318,7 +355,8 @@ class Wizard(Dialog):
     def done(self, result: int) -> None:
         """Remember that the wizard was seen, also when it was closed."""
         self.test.hide_test()
-        self.app.change(wizard_done=True)
+        if not self.again:
+            self.app.change(wizard_done=True)
         super().done(result)
 
 
@@ -357,7 +395,7 @@ class Toast(Overlay):
     """A short message for some seconds. A click closes it."""
 
     def __init__(self, floating: QWidget):
-        super().__init__("SpeechPad: сообщение")
+        super().__init__(tr("SpeechPad: сообщение"))
         self._floating = floating
         self._above = 0
         self._action = None
@@ -413,7 +451,7 @@ class Floating(Overlay):
     PANEL, NAME = Glass, "glass"
 
     def __init__(self, app):
-        super().__init__("SpeechPad: запись")
+        super().__init__(tr("SpeechPad: запись"))
         self.app = app
         self.setFixedSize(*self.SMALL)
         self.line.setContentsMargins(16, 0, 10, 0)
@@ -425,8 +463,8 @@ class Floating(Overlay):
         controls.setSpacing(8)
         column.addLayout(controls)
         self.dot, self.text, self.time = label("●"), label("", "cardTitle"), label("", "muted")
-        self.stop = self._tool("floatStop", "stop", "Остановить запись", app.stop_recording)
-        self.cancel = self._tool("floatCancel", "cancel", "Отменить запись", app.cancel_recording)
+        self.stop = self._tool("floatStop", "stop", tr("Остановить запись"), app.stop_recording)
+        self.cancel = self._tool("floatCancel", "cancel", tr("Отменить запись"), app.cancel_recording)
         for widget in (self.dot, self.text, self.time):
             controls.addWidget(widget)
         controls.addStretch(1)
@@ -464,9 +502,10 @@ class Floating(Overlay):
             self.hide()
             return
         text, color = {
-            "recording": ("Запись", "red"),
-            "working": ("Распознавание", "accent"),
-            "loading": ("Загрузка модели", "amber"),
+            "recording": (tr("Запись"), "red"),
+            "working": (tr("Распознавание"), "accent"),
+            "loading": (tr("Загрузка модели"), "amber"),
+            "correcting": (tr("Исправление текста"), "accent"),
         }[state]
         seconds = int(self.app.recorder.seconds)
         self.dot.setStyleSheet(f"color: {theme.colors[color]};")
@@ -523,18 +562,26 @@ class Tray(QSystemTrayIcon):
         self.app = app
         self.setToolTip(APP_NAME)
         self.menu = QMenu()
-        self.opened = QAction(f"Открыть {APP_NAME}", self.menu)
-        self.start = QAction("Начать запись", self.menu, triggered=lambda: app.start_recording())
-        self.stop = QAction("Остановить запись", self.menu, triggered=app.stop_recording)
-        leave = QAction("Выход", self.menu, triggered=quit_app)
+        self.opened, self.start, self.stop, self.leave = (QAction(self.menu) for _ in range(4))
+        self.start.triggered.connect(lambda: app.start_recording())
+        self.stop.triggered.connect(app.stop_recording)
+        self.leave.triggered.connect(quit_app)
         self.menu.addActions([self.opened, self.start, self.stop])
         self.menu.addSeparator()
-        self.menu.addAction(leave)
+        self.menu.addAction(self.leave)
+        self.translate()
         self.setContextMenu(self.menu)
         self._recording = None
         self._explained = False
         app.status_changed.connect(self.refresh)
         self.refresh()
+
+    def translate(self) -> None:
+        """Write the menu in the language of the interface."""
+        self.opened.setText(tr("Открыть {app_name}", app_name=APP_NAME))
+        self.start.setText(tr("Начать запись"))
+        self.stop.setText(tr("Остановить запись"))
+        self.leave.setText(tr("Выход"))
 
     def refresh(self) -> None:
         """Follow the recording state."""
@@ -549,7 +596,9 @@ class Tray(QSystemTrayIcon):
         if not self._explained:
             self._explained = True
             key = self.app.settings["hotkey"]
-            self.app.notice.emit(f"{APP_NAME} работает в трее возле часов. Запись: {key}", "info")
+            self.app.notice.emit(
+                tr("{app_name} работает в трее возле часов. Запись: {key}", app_name=APP_NAME, key=key), "info"
+            )
 
 
 class Interface:
@@ -559,22 +608,46 @@ class Interface:
         self.qt, self.app = qt, app
         theme.apply(qt, app.settings["theme"])
         self._theme = app.settings["theme"]
+        self._language = app.settings["ui_language"]
         self.tray = Tray(app, self.quit)
-        self.window = MainWindow(app, self.tray)
-        self.window.setWindowIcon(self.tray.normal)
         qt.setWindowIcon(self.tray.normal)
-        self.floating = Floating(app)
-        self.toast = Toast(self.floating)
-        self.tray.opened.triggered.connect(self.window.show_front)
+        self._make_windows()
+        self.tray.opened.triggered.connect(lambda: self.window.show_front())
         self.tray.activated.connect(self._tray_click)
         self.tray.show()
-        app.notice.connect(self.toast.show_text)
-        app.status_changed.connect(self.toast.make_room)  # After the indicator has followed it.
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
         app.updater.found.connect(self._update_found)
         app.updater.ready.connect(self._update_ready)
         qt.styleHints().colorSchemeChanged.connect(self._system_theme)
+
+    def _make_windows(self) -> None:
+        self.window = MainWindow(self.app, self.tray)
+        self.window.setWindowIcon(self.tray.normal)
+        self.floating = Floating(self.app)
+        self.toast = Toast(self.floating)
+        self.app.notice.connect(self.toast.show_text)
+        self.app.status_changed.connect(self.toast.make_room)  # After the indicator has followed it.
+
+    def translate(self) -> None:
+        """Build the windows anew after another language was chosen; everything shown is kept by the controller."""
+        if self.app.settings["ui_language"] == self._language:
+            return
+        self._language = self.app.settings["ui_language"]
+        old = self.window, self.floating, self.toast
+        place, shown, key = old[0].saveGeometry(), old[0].isVisible(), KEYS[old[0].current]
+        self.tray.translate()
+        self._make_windows()
+        self.window.restoreGeometry(place)
+        self.window.open(key)
+        if shown:
+            self.window.show_front()
+        self.app.notice.disconnect(old[2].show_text)
+        self.app.status_changed.disconnect(old[2].make_room)
+        for widget in old:
+            widget.hide()
+            widget.deleteLater()
+        self.app.status_changed.emit()
 
     @staticmethod
     def quit() -> None:
@@ -589,6 +662,8 @@ class Interface:
         if self.app.settings["theme"] != self._theme:
             self._theme = self.app.settings["theme"]
             self._repaint()
+        if QApplication.activeModalWidget() is None:  # The wizard asks for it itself when it is closed.
+            QTimer.singleShot(0, self.translate)  # The page that made the change is still working.
 
     def _system_theme(self) -> None:
         if self._theme == "system":
@@ -604,9 +679,9 @@ class Interface:
         self.window.open("models")
         only_cpu = self.app.settings["device"] == "cpu" and packs.installed(packs.GPU)
         self.toast.show_text(
-            "В настройках выбран процессор. Загрузите его модель или выберите «Авто»."
+            tr("В настройках выбран процессор. Загрузите его модель или выберите «Авто».")
             if only_cpu
-            else "Сначала загрузите модель распознавания",
+            else tr("Сначала загрузите модель распознавания"),
             "warning",
         )
 
@@ -614,7 +689,7 @@ class Interface:
         if self.window.isVisible():
             self._offer(update)
         else:
-            text = f"Доступна версия {update.version}. Нажмите, чтобы посмотреть."
+            text = tr("Доступна версия {version}. Нажмите, чтобы посмотреть.", version=update.version)
             self.toast.show_text(text, "info", lambda: self._offer(update))
 
     def _offer(self, update) -> None:
@@ -635,7 +710,12 @@ class Interface:
         if IN_TRAY not in sys.argv or news or not self.app.settings["wizard_done"]:
             self.window.show_front()
         if not self.app.settings["wizard_done"]:
-            Wizard(self.app, self.window).exec()
+            again = True
+            while again:
+                wizard = Wizard(self.app, self.window)
+                wizard.exec()
+                again = wizard.again
+                self.translate()
         elif news:
             self.window.show_news(news)
         self.app.started()

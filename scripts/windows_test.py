@@ -1,8 +1,8 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, autostart, power-failure, update,
-setup-says <text> (with a setup as the program)
+Steps: first-start, offline-start, dictation, window, modes, features, autostart, power-failure,
+update, setup-says <text> (with a setup as the program)
 """
 
 import base64
@@ -23,7 +23,7 @@ from pywinauto import Desktop, mouse
 
 EXE = Path(sys.argv[1])
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
-VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B}
+VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50}
 USER = ctypes.windll.user32
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -93,10 +93,10 @@ def click(parent, text: str, kind: str = "Button") -> None:
         item.toggle()
 
 
-def hotkey() -> None:
-    """Press Ctrl+Alt+Space like a keyboard."""
-    press("ctrl", "alt", "space")
-    release("space", "alt", "ctrl")
+def hotkey(key: str = "space") -> None:
+    """Press Ctrl+Alt and a key like a keyboard."""
+    press("ctrl", "alt", key)
+    release(key, "alt", "ctrl")
 
 
 def press(*keys: str) -> None:
@@ -149,6 +149,13 @@ class Target:
         self.root.attributes("-topmost", True)
         self.field = tkinter.Text(self.root)
         self.field.pack()
+        self.with_shift = 0  # How often Ctrl+Shift+V was pressed: a terminal pastes with it.
+        self.field.bind("<Control-V>", self._paste)
+
+    def _paste(self, _event) -> str:
+        self.with_shift += 1
+        self.field.event_generate("<<Paste>>")
+        return "break"
 
     def focus(self) -> None:
         """Put the cursor into the field."""
@@ -411,9 +418,11 @@ def frame() -> None:
     time.sleep(0.5)
     check("with the same size", inside() == moved, (inside(), moved))
     click(main, "Настройки")
-    for name in ("Диктовка", "Языки и текст", "Микрофон", "Команды и словарь", "Хранение данных", "Вид и запуск"):
+    names = ("Диктовка", "Горячие клавиши", "Языки и текст", "Команды и словарь", "Профили программ", "Микрофон и звук",
+             "Модели и память", "Исправление ИИ", "Хранение данных", "О программе", "Вид и запуск")  # fmt: skip
+    for name in names:
         click(main, name, "CheckBox")
-        time.sleep(0.4)
+        check(f"the page «{name}» opens", wait(lambda name=name: says(main, name), 5) is not None)
     picture("settings")
     click(main, "Закрыть")
     check("close", wait(lambda: not USER.IsWindowVisible(handle), 5) is not None)
@@ -497,6 +506,48 @@ def modes() -> None:
     target.until(lambda: len(target.text()) > len(before))
     check("a snippet types the saved text", target.text() == before + address + " ", repr(target.text()))
     settings(snippets=[])
+    target.root.destroy()
+    stop_all()
+
+
+def features() -> None:
+    """Another language of the interface, a profile for a program, more hotkeys, quiet sound."""
+    target = Target()
+    profile = {"language": "", "output": "", "alphabet": "cyrillic", "paste": "ctrl_shift_v"}
+    settings(
+        ui_language="uz", hotkey_mode="toggle", hotkey2="Ctrl+Alt+R", hotkey2_output="raw", duck_audio=True,
+        hotkey_paste="Ctrl+Alt+P", profiles=[{"exe": Path(sys.executable).name.lower(), **profile}],
+    )  # fmt: skip
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    click(main, "Sozlamalar")
+    for name in ("Dastur profillari", "Tezkor tugmalar"):
+        click(main, name, "CheckBox")
+        check(f"the interface is Uzbek: «{name}»", wait(lambda name=name: says(main, name), 5) is not None)
+    picture("uzbek")
+    main.close()
+    target.focus()
+
+    def dictate(key: str) -> str:
+        before = target.text()
+        hotkey(key)
+        target.until(lambda: False, 0.7)
+        hotkey(key)
+        check(f"dictation with the key {key}", target.until(lambda: len(target.text()) > len(before)) > 0)
+        target.until(lambda: False, 0.5)
+        return target.text()[len(before) :]
+
+    text = dictate("space")
+    check("the profile writes Cyrillic", "Интернет" in text, repr(text))
+    check("and pastes with Ctrl+Shift+V", target.with_shift == 1)
+    raw = dictate("r")
+    check("the second hotkey writes raw text", raw == raw.lower() and "." not in raw and "интернет" in raw, repr(raw))
+    before = target.text()
+    hotkey("p")
+    target.until(lambda: len(target.text()) > len(before), 10)
+    check("the third hotkey types the last text again", target.text() == before + raw, repr(target.text()))
+    check("the note about the sound is gone", not (DATA / "volume.json").exists())
+    settings(ui_language="ru", hotkey2="", hotkey2_output="", hotkey_paste="", profiles=[], duck_audio=False)
     target.root.destroy()
     stop_all()
 
@@ -591,6 +642,7 @@ say(
     "dictation": dictation,
     "window": frame,
     "modes": modes,
+    "features": features,
     "autostart": autostart,
     "update": update,
     "power-failure": power_failure,

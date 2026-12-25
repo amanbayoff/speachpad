@@ -26,6 +26,7 @@ a = Analysis(
         (str(root / "speechpad/assets"), "speechpad/assets"),
         (str(root / "speechpad/ui/icons"), "speechpad/ui/icons"),
         (str(root / "speechpad/changelog.json"), "speechpad"),
+        (str(root / "speechpad/translations.json"), "speechpad"),
         *collect_data_files("onnx_asr", includes=["**/fbanks.npz"]),
         *copy_metadata("onnx-asr"),
         *copy_metadata("onnxruntime-gpu"),

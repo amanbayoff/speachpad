@@ -11,7 +11,8 @@ WM_HOTKEY = 0x0312
 MOD = {"Alt": 1, "Ctrl": 2, "Shift": 4, "Win": 8}
 _NOREPEAT = 0x4000
 _VK_ESCAPE = 0x1B
-_MAIN, _ESCAPE, _ESCAPE_HELD = 1, 2, 3  # Ids for RegisterHotKey.
+_ESCAPE, _ESCAPE_HELD = 2, 3  # Ids for RegisterHotKey.
+SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5}  # The setting of each hotkey and its id.
 
 _NAMES = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x14: "CapsLock", 0x20: "Space", 0x21: "PageUp",
@@ -67,47 +68,60 @@ class _Filter(QAbstractNativeEventFilter):
 
 
 class Hotkey(QObject):
-    """The global hotkey, and Esc while a recording runs."""
+    """The global hotkeys, and Esc while a recording runs."""
 
     pressed = Signal()
+    second = Signal()
+    paste = Signal()
     escape = Signal()
 
     def __init__(self):
         super().__init__()
-        self._registered = False
-        self._modifiers = self._key = 0
+        self._registered: dict[str, tuple[int, int]] = {}
+        self._last = (0, 0)  # Modifiers and key of the hotkey that was pressed last.
         self._escapes: list[int] = []
         if sys.platform == "win32":
-            self._filter = _Filter(lambda number: (self.pressed if number == _MAIN else self.escape).emit())
+            self._filter = _Filter(self._arrived)
             QCoreApplication.instance().installNativeEventFilter(self._filter)
 
-    def register(self, text: str) -> bool:
-        """Replace the hotkey. Returns False when another program already uses it."""
-        self.unregister()
+    def _arrived(self, number: int) -> None:
+        signals = {"hotkey": self.pressed, "hotkey2": self.second, "hotkey_paste": self.paste}
+        for slot, known in SLOTS.items():
+            if number == known:
+                self._last = self._registered.get(slot, (0, 0))
+                signals[slot].emit()
+                return
+        if number in (_ESCAPE, _ESCAPE_HELD):
+            self.escape.emit()
+
+    def register(self, text: str, slot: str = "hotkey") -> bool:
+        """Replace a hotkey. Returns False when another program already uses it."""
+        self.unregister(slot)
         combination = parse(text)
         if combination is None or sys.platform != "win32":
             return False
         modifiers, vk = combination
-        self._registered = bool(ctypes.windll.user32.RegisterHotKey(None, _MAIN, modifiers | _NOREPEAT, vk))
-        self._modifiers, self._key = modifiers, vk
-        log.info("Hotkey %s: %s", text, "registered" if self._registered else "refused by Windows")
-        return self._registered
+        done = bool(ctypes.windll.user32.RegisterHotKey(None, SLOTS[slot], modifiers | _NOREPEAT, vk))
+        if done:
+            self._registered[slot] = combination
+        log.info("Hotkey %s: %s", text, "registered" if done else "refused by Windows")
+        return done
 
-    def unregister(self) -> None:
-        """Release the hotkey."""
-        if self._registered:
-            ctypes.windll.user32.UnregisterHotKey(None, _MAIN)
-            self._registered = False
+    def unregister(self, slot: str | None = None) -> None:
+        """Release one hotkey or all of them."""
+        for name in [slot] if slot else list(SLOTS):
+            if self._registered.pop(name, None):
+                ctypes.windll.user32.UnregisterHotKey(None, SLOTS[name])
 
     def is_down(self) -> bool:
-        """Whether the main key of the combination is still held."""
-        return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(self._key) & 0x8000)
+        """Whether the main key of the last hotkey is still held."""
+        return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(self._last[1]) & 0x8000)
 
     def watch_escape(self) -> None:
         """Take Esc from the other programs until `release_escape`. A held hotkey changes it to Ctrl+Alt+Esc."""
         if sys.platform != "win32" or self._escapes:
             return
-        for number, modifiers in ((_ESCAPE, 0), (_ESCAPE_HELD, self._modifiers)):
+        for number, modifiers in ((_ESCAPE, 0), (_ESCAPE_HELD, self._last[0])):
             if (number == _ESCAPE or modifiers) and ctypes.windll.user32.RegisterHotKey(
                 None, number, modifiers | _NOREPEAT, _VK_ESCAPE
             ):
