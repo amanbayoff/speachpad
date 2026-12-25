@@ -14,7 +14,7 @@ from speechpad.engine.worker import main as engine_main
 from speechpad.i18n import tr
 
 log = logging.getLogger(__name__)
-SAVE_SECONDS = 15  # The longest time to wait for a recording that is being written.
+SAVE_SECONDS = 60  # The longest time to wait for a recording that is being written. An hour of speech takes 30.
 
 UNLOADED, LOADING, READY = "unloaded", "loading", "ready"
 
