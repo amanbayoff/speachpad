@@ -4,8 +4,8 @@ import csv
 import io
 import re
 import zipfile
+from html import escape as _escape
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 MAX_CUE_SECONDS = 6.0
 MAX_CUE_LETTERS = 84
@@ -19,6 +19,10 @@ KINDS = {
     "vtt": ("Субтитры VTT", "vtt"),
 }
 Line = list[tuple[str, float, float]]
+
+
+def _xml(text: str) -> str:
+    return _escape(text, quote=False)  # `xml.sax` would load `urllib.request` for this.
 
 
 def make_cues(words: list[tuple[str, float, float]]) -> list[tuple[float, float, str]]:
@@ -119,7 +123,7 @@ _RELS = (
 
 def _docx(path: str, text: str) -> None:
     clean = "".join(c for c in text if c in "\n\t" or ord(c) >= 32)
-    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{escape(p)}</w:t></w:r></w:p>' for p in clean.split("\n"))
+    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{_xml(p)}</w:t></w:r></w:p>' for p in clean.split("\n"))
     document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'

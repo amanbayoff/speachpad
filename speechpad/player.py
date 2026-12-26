@@ -3,8 +3,6 @@
 import logging
 import threading
 
-import numpy as np
-
 from speechpad.audio import RATE
 
 log = logging.getLogger(__name__)
@@ -56,6 +54,8 @@ class Player:
         self.path, self.position = "", 0.0
 
     def _run(self, path: str, start: float, stop: threading.Event) -> None:
+        import numpy as np
+
         from speechpad.engine.media import decode
 
         try:

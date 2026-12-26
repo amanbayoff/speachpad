@@ -253,7 +253,7 @@ class App(QObject):
             if self.settings["save_history"] and not job.done:
                 job.audio = self.history.new_audio_path()
             number = self.engine.dictate(
-                samples.tobytes(),
+                samples.obj,
                 self.language_code(job.settings),
                 job.settings["output"] == "e2e",
                 str(job.audio or "") or None,

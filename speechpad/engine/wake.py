@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from speechpad import wake_words
+from speechpad.engine import start
 from speechpad.paths import assets, data_dir
 
 log = logging.getLogger(__name__)
@@ -52,10 +53,8 @@ class Listener(QObject):
         keywords = data_dir() / "wake_keywords.txt"
         keywords.write_text(wake_words.keywords(phrase, wake_words.pieces(self._folder / "bpe.model")), "utf-8")
         ours, theirs = self._context.Pipe()
-        from speechpad.engine.listener import main as listener_main  # numpy is not needed before.
-
         self._process = self._context.Process(
-            target=listener_main,
+            target=start.listener,
             args=(
                 theirs,
                 str(self._folder),

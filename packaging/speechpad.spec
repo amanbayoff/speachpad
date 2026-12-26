@@ -33,7 +33,8 @@ a = Analysis(
         *copy_metadata("onnxruntime-gpu"),
     ],
     hiddenimports=["onnx_asr.models.gigaam", "onnx_asr.preprocessors.numpy_preprocessor", "speechpad.engine.media",
-                   "speechpad.engine.listener", "sherpa_onnx"],
+                   "speechpad.engine.listener",
+                   "speechpad.engine.worker", "sherpa_onnx"],
     excludes=[
         "tkinter", "unittest", "pydoc", "doctest", "lib2to3", "PIL", "setuptools", "pip", "onnx", "huggingface_hub",
         "onnxruntime.transformers", "onnxruntime.quantization", "onnxruntime.tools", "onnxruntime.datasets",

@@ -5,8 +5,6 @@ import json
 import logging
 import queue
 import threading
-import urllib.error
-import urllib.request
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, Signal
@@ -34,11 +32,6 @@ class AiError(Exception):
     """The service did not give a usable answer."""
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):
-        return None  # The key must never travel to another address.
-
-
 def address(text: str) -> str:
     """Return the full address of the service. Raises `AiError` for one that is not safe."""
     url = text.strip().rstrip("/").replace("//localhost", "//127.0.0.1", 1)
@@ -53,6 +46,13 @@ def address(text: str) -> str:
 
 def correct(text: str, url: str, model: str, prompt: str, key: str) -> str:
     """Ask the service once. Raises `AiError`."""
+    import urllib.error  # Loaded at the first use: the assistant is off for most people.
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_):
+            return None  # The key must never travel to another address.
+
     url = address(url)
     body = {
         "model": model,
@@ -63,7 +63,7 @@ def correct(text: str, url: str, model: str, prompt: str, key: str) -> str:
     local = url.startswith("http://")
     if key and not local:
         headers["Authorization"] = f"Bearer {key}"
-    handlers = [_NoRedirect(), *([urllib.request.ProxyHandler({})] if local else [])]
+    handlers = [NoRedirect(), *([urllib.request.ProxyHandler({})] if local else [])]
     try:
         request = urllib.request.Request(url, json.dumps(body).encode(), headers)
         with urllib.request.build_opener(*handlers).open(request, timeout=TIMEOUT) as answer:
