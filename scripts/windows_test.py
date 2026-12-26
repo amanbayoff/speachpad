@@ -163,6 +163,16 @@ class Target:
         self.field.focus_set()
         self.until(lambda: False, 0.5)
 
+    def click(self) -> None:
+        """Click into the field. Windows lets a click bring a window to the front when `focus` may not."""
+        self.root.update()
+        x = self.field.winfo_rootx() + self.field.winfo_width() // 2
+        y = self.field.winfo_rooty() + self.field.winfo_height() // 2
+        USER.SetCursorPos(x, y)
+        USER.mouse_event(2, 0, 0, 0, 0)  # The left button goes down and up.
+        USER.mouse_event(4, 0, 0, 0, 0)
+        self.focus()
+
     def text(self) -> str:
         """Return what was typed."""
         return self.field.get("1.0", "end-1c")
@@ -609,10 +619,10 @@ def wake() -> None:
     say(f"MEASURE wake idle_cpu_pct={busy(processes)} rss_mib={memory(processes)}")
     stop_all()
 
-    target = Target()
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_FAKE_WAKE=said)
     window().close()
-    target.focus()
+    target = Target()
+    target.click()
     took = target.until(target.text, 90)
     check("the wake phrase started a dictation that was typed", took > 0, repr(target.text()))
     check("and it ended by itself", "internet" in target.text().lower())
@@ -637,7 +647,7 @@ def measure() -> None:
     processes = program_processes()
     say(f"MEASURE start_s={sorted(starts)[2]:.2f} idle_cpu_pct={busy(processes)} rss_mib={memory(processes)}")
     target = Target()
-    target.focus()
+    target.click()
     times, taken = [], 0.0
     for number in range(6):
         before = target.text()
@@ -655,6 +665,7 @@ def measure() -> None:
     )
     target.root.destroy()
     stop_all()
+    settings(check_updates=True)  # The update tests that follow need it.
 
 
 def autostart() -> None:

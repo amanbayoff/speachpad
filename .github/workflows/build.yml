@@ -173,6 +173,10 @@ jobs:
           if (-not (Test-Path old)) { "No other release to compare with"; exit 0 }
           Start-Process (Get-Item old/*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           python scripts/windows_test.py $env:EXE measure
+          # The offline tests below expect a computer without the program.
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
       - name: Offline setups
         if: ${{ !cancelled() && env.EXE }}
         run: |
