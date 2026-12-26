@@ -42,6 +42,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 - `speechpad/app.py`: boshqaruvchi (yozish, natija, xotira, sozlamalar). `speechpad/__main__.py`: ishga tushish, bitta nusxa.
 - `speechpad/engine/`: model alohida jarayonda (`client.py` dastur tomoni, `worker.py` jarayon ichi, `asr.py`, `vad.py`, `gpu.py`, `media.py`). Bu jarayonga Qt oynalari kirmaydi.
+- Uyg'otish so'zi: `wake_words.py` (so'zni tekshirish, model bo'laklari), `engine/wake.py` (dastur tomoni), `engine/listener.py` (tinglash jarayoni: ovoz balandligi → VAD → sherpa-onnx KWS; Qt va ASR modeli yo'q). Model `packs.WAKE`, installerga kirmaydi. Testi: `SPEECHPAD_WAKE_TEST_MODELS`.
 - `speechpad/text/`: ovozli buyruqlar, fragmentlar (`snippets.py`), parazit so'zlar (`fillers.py`), lug'at fayli (`wordlist.py`), lotin/kirill. `speechpad/win/`: global tugmalar, matn qo'yish, ovozni pasaytirish (`volume.py`), API kaliti (`secret.py`), Windows bilan birga ishga tushish.
 - `speechpad/i18n.py`, `translations.json`: interfeys tillari. Koddagi ruscha matn tarjima kaliti: `tr("… {name}", name=…)`, f-string yozilmaydi. Yangi matnga o'zbek lotin va qozoqcha tarjima qo'sh (kirill o'zi hosil bo'ladi). Yetishmaganini `scripts/interface_texts.py` ko'rsatadi.
 - `files.py`: fayllar navbati, `player.py`: ijro, `export.py`: formatlar, `ai.py`: ixtiyoriy SI tuzatishi (odatda o'chiq).
@@ -93,8 +94,10 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Interfeys tili o'zgarganda oynalar qayta yaratiladi: `app` signallariga lambda ulama, faqat metod. Aks holda o'chirilgan oyna signal oladi.
 - Import qilingan sozlama `ai_*` ni o'zgartirmaydi: begona fayl matn qayerga yuborilishini hal qilmasin.
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
+- `sherpa-onnx` o'z `onnxruntime.dll` ini olib keladi: uni faqat tinglash jarayonida import qil, asosiy dvigatel bilan bir jarayonga qo'shma.
+- Import qilingan sozlama `wake_*` ni ham o'zgartirmaydi: begona fayl mikrofonni yoqmasin.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
 
 ## Hali sinalmagan
 
-NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.
+NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, uyg'otish so'zi haqiqiy ovozda (faqat sintez ovozi bilan sinalgan), haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.

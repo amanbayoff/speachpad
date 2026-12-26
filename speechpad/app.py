@@ -13,6 +13,7 @@ from PySide6.QtGui import QGuiApplication
 from speechpad import VERSION, ai, audio, i18n, packs, updater
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
+from speechpad.engine.wake import Listener
 from speechpad.files import FileQueue
 from speechpad.history import History
 from speechpad.i18n import tr
@@ -20,7 +21,7 @@ from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir, models_folder
 from speechpad.player import Player
 from speechpad.preview import Preview
-from speechpad.text.commands import apply_dictionary
+from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.pipeline import finish, plain, spelling
 from speechpad.win import desktop, secret, volume
 from speechpad.win.hotkey import SLOTS, Hotkey, parse
@@ -30,6 +31,7 @@ MIN_SECONDS = 0.3
 PREVIEW_MS = 1000  # How often the text on the screen follows the speech.
 DUCK_MS = 250  # The start signal is heard before the other sounds become quieter.
 MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
+MAX_WOKEN_SECONDS = 120  # A recording nobody started by hand must end even in a very noisy room.
 
 
 @dataclass
@@ -38,6 +40,7 @@ class _Job:
     audio: object = None
     settings: dict = field(default_factory=dict)  # The common settings with those of the program or the hotkey.
     done: object = None  # A test recording gives its text and a note to this function and to nobody else.
+    commands_only: bool = False  # After the wake phrase nothing but a voice command is carried out.
 
 
 @dataclass
@@ -67,6 +70,7 @@ class App(QObject):
     settings_changed = Signal()
     notice = Signal(str, str)
     model_needed = Signal()
+    window_wanted = Signal()  # The wake phrase asks for the window.
 
     def __init__(self):
         super().__init__()
@@ -85,6 +89,8 @@ class App(QObject):
         self.player = Player()
         self.files = FileQueue(self)
         self.assistant = ai.Assistant()
+        self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
+        self._woken = False  # The running recording was started by the wake phrase.
         self.last = Last()
         self.cpu_only_reason = ""
         self._jobs: dict[int, _Job] = {}
@@ -108,6 +114,10 @@ class App(QObject):
         self.assistant.done.connect(self._on_corrected)
         self.hotkey.escape.connect(self.cancel_recording)
         self.installer.finished.connect(self._on_pack)
+        self.wake.detected.connect(self._on_wake)
+        self.wake.silence.connect(self._on_wake_silence)
+        self.wake.nothing.connect(self._on_wake_nothing)
+        self.wake.problem.connect(self._on_wake_problem)
         self.updater.found.connect(self._update_checked)
         self.updater.up_to_date.connect(self._update_checked)
 
@@ -189,6 +199,7 @@ class App(QObject):
             return False
         audio.stop_playing()
         self.player.pause()
+        self.wake.set_mode("pause")
         window = desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
@@ -196,9 +207,10 @@ class App(QObject):
         try:
             self.recorder.start(self.settings["microphone"])
         except audio.MicrophoneError as error:
+            self.wake.set_mode("listen")
             self.notice.emit(str(error), "error")
             return False
-        self._held = False
+        self._held = self._woken = False
         self._unload_timer.stop()
         if ready:
             self._prepare_engine()
@@ -241,7 +253,7 @@ class App(QObject):
             if self.settings["save_history"] and not job.done:
                 job.audio = self.history.new_audio_path()
             number = self.engine.dictate(
-                samples.tobytes(),
+                samples.obj,
                 self.language_code(job.settings),
                 job.settings["output"] == "e2e",
                 str(job.audio or "") or None,
@@ -256,7 +268,8 @@ class App(QObject):
             self.ducker.lower(self.settings["duck_level"])
 
     def _end_recording(self):
-        self._held = False
+        self._held = self._woken = False
+        self.wake.set_mode("listen")
         self._duck_timer.stop()
         self._record_timer.stop()
         self._preview_timer.stop()
@@ -287,11 +300,79 @@ class App(QObject):
         elif self.recorder.lost:
             self.notice.emit(tr("Микрофон отключён. Запись остановлена."), "error")
             self.stop_recording()
+        elif self._woken and self.recorder.seconds > MAX_WOKEN_SECONDS:
+            self.stop_recording()
         elif self.recorder.seconds > MAX_SECONDS:
             self.notice.emit(tr("Запись длилась час и остановлена автоматически"), "warning")
             self.stop_recording()
         else:
             self.recording_tick.emit()
+
+    # Wake phrase -------------------------------------------------------------------------------
+
+    def update_wake(self) -> None:
+        """Start, restart or stop the listening as the settings and the files say."""
+        if not self.settings["wake_enabled"]:
+            self.wake.stop()
+            return
+        if not packs.installed(packs.WAKE):
+            self.wake.stop()
+            self.notice.emit(
+                tr("Модель слова пробуждения не загружена. Загрузите её в «Настройки → Слово пробуждения»."), "warning"
+            )
+            return
+        try:
+            self.wake.start(self.settings["wake_word"], self.settings["microphone"])
+        except (ValueError, OSError) as error:
+            self.wake.stop()
+            self.notice.emit(tr("Слово пробуждения не работает: {reason}", reason=str(error)), "error")
+
+    def _on_wake(self) -> None:
+        if self.recording or not self.settings["wake_enabled"] or not self.settings["wizard_done"]:
+            return
+        actions = self.settings["wake_actions"]
+        log.info("Wake phrase heard")
+        # The recording comes first: it remembers the window that is in front now.
+        if ("dictation" in actions or "commands" in actions) and self.start_recording():
+            self._woken = True
+            self._target.commands_only = "dictation" not in actions
+            self.wake.set_mode("follow")
+        if "window" in actions:
+            self.window_wanted.emit()
+
+    def _on_wake_silence(self) -> None:
+        if self._woken:
+            self.stop_recording()
+
+    def _on_wake_nothing(self) -> None:
+        if self._woken:
+            self.cancel_recording()
+
+    def _on_wake_problem(self, kind: str) -> None:
+        if self._woken:
+            self.cancel_recording()  # Nobody can tell when the speech ends now.
+        if kind == "microphone":
+            self.notice.emit(tr("Микрофон недоступен. Проверьте подключение и доступ в Windows."), "error")
+        else:
+            self.notice.emit(
+                tr("Слово пробуждения перестало работать. Выключите и включите его в настройках."), "error"
+            )
+
+    def _do_command(self, job: _Job, raw: str) -> None:
+        """Carry out a phrase heard after the wake phrase, only if it is exactly a voice command."""
+        settings = job.settings
+        action = None
+        if settings["commands_enabled"]:
+            text = apply_dictionary(raw.strip(), settings["dictionary"]) if settings["dictionary_enabled"] else raw
+            action = whole_command(text, settings["commands"], settings["command_languages"])
+        if action == "undo":
+            self.undo()
+        elif action == "copy":
+            self.copy_last()
+        elif action in INSERT:
+            self._type(INSERT[action][0].strip(" "), job.window)
+        else:
+            self.notice.emit(tr("Это не голосовая команда, ничего не сделано"), "info")
 
     # Preview -----------------------------------------------------------------------------------
 
@@ -341,6 +422,10 @@ class App(QObject):
             self._drop_preview()
         if job.done:
             job.done(plain(raw, job.settings), "")
+            self.status_changed.emit()
+            return
+        if job.commands_only:
+            self._do_command(job, raw)
             self.status_changed.emit()
             return
         result = finish(raw, job.settings, lambda: QGuiApplication.clipboard().text())
@@ -607,6 +692,9 @@ class App(QObject):
         self.notice.emit(tr("Модель не запустилась: {reason}.{advice}", reason=reason, advice=self._advice()), "error")
 
     def _on_pack(self, key: str) -> None:
+        if key == packs.WAKE.key:
+            self.update_wake()
+            return
         if key == packs.GPU.key:
             self.engine.set_device(self.settings["device"])
         if self.settings["load"] == "start":
@@ -620,6 +708,8 @@ class App(QObject):
         if "ui_language" in values:
             i18n.set_language(values["ui_language"])
         self.settings.change(**values)
+        if {"wake_enabled", "wake_word"} & values.keys() or "microphone" in values and self.wake.running:
+            self.update_wake()
         if "device" in values:
             self.engine.set_device(values["device"])
         if "unload_minutes" in values:
@@ -673,7 +763,8 @@ class App(QObject):
     def import_settings(self, path: str) -> None:
         """Load settings from a file. Raises `ValueError`."""
         # A file from somebody else must not decide where the texts are sent.
-        keep = {k: v for k, v in self.settings.items() if k.startswith("ai_")}
+        # Nor may it turn on a microphone that always listens.
+        keep = {k: v for k, v in self.settings.items() if k.startswith(("ai_", "wake_"))}
         keep["wizard_done"] = self.settings["wizard_done"]
         self.settings.import_from(path)
         self.settings.change(**keep)
@@ -681,6 +772,7 @@ class App(QObject):
         i18n.set_language(self.settings["ui_language"])
         self.engine.set_device(self.settings["device"])
         self._take_hotkeys()
+        self.update_wake()
         self.settings_changed.emit()
 
     # Start and end -----------------------------------------------------------------------------
@@ -690,6 +782,8 @@ class App(QObject):
         self._take_hotkeys()
         if self.settings["load"] == "start":
             self.load_model()
+        if self.settings["wake_enabled"]:
+            self.update_wake()
         QTimer.singleShot(5000, self._check_updates_if_due)
         self._update_timer.start()  # The program may stay in the tray for weeks.
 
@@ -729,6 +823,7 @@ class App(QObject):
 
     def close(self) -> None:
         """Release everything."""
+        self.wake.stop()
         self.recorder.stop()
         self.ducker.restore()
         self.player.stop()

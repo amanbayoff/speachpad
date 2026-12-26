@@ -1,13 +1,15 @@
-"""Microphone recording into RAM (16 kHz mono int16), playback and short signals."""
+"""Microphone recording into RAM (16 kHz mono int16), playback and short signals.
+
+NumPy is not imported here: recording needs only bytes, and the window of the app must start light.
+"""
 
 import logging
+import math
 import os
 import sys
 import threading
 import wave
 from pathlib import Path
-
-import numpy as np
 
 from speechpad.i18n import tr
 from speechpad.paths import data_dir
@@ -17,13 +19,14 @@ RATE = 16_000
 HEARD = 0.25  # Loudness of a quiet voice.
 
 
-def loudness(block: np.ndarray) -> float:
+def loudness(block) -> float:
     """Return how loud int16 samples are, from 0 to 1."""
-    volume = float(np.sqrt(np.mean(np.square(block.astype(np.float32) / 32768))) + 1e-7)
-    return min(1.0, max(0.0, (20 * np.log10(volume) + 60) / 50))
+    samples = memoryview(block)
+    volume = math.sqrt(math.sumprod(samples, samples) / len(samples)) / 32768 + 1e-7
+    return min(1.0, max(0.0, (20 * math.log10(volume) + 60) / 50))
 
 
-def heard(samples: np.ndarray) -> bool:
+def heard(samples: memoryview) -> bool:
     """Whether something louder than the noise of the room was recorded."""
     size = RATE // 20
     return any(loudness(samples[i : i + size]) > HEARD for i in range(0, len(samples) - size + 1, size))
@@ -61,7 +64,8 @@ def _usable(sd, device) -> bool:
     return sys.platform != "win32" or sd.query_hostapis(device["hostapi"])["name"] == "Windows WASAPI"
 
 
-def _find(sd, name: str) -> int | None:
+def find_device(sd, name: str) -> int | None:
+    """Return the index of an input device, `None` for the default one."""
     if name:
         for index, device in enumerate(sd.query_devices()):
             if device["name"] == name and _usable(sd, device):
@@ -78,7 +82,7 @@ class Recorder:
 
     def __init__(self):
         self._stream = None
-        self._blocks: list[np.ndarray] = []
+        self._blocks: list[bytes] = []
         self._total_samples = 0
         self._lock = threading.Lock()  # The sound card adds blocks from its own thread.
         self._failed = threading.Event()
@@ -99,18 +103,16 @@ class Recorder:
         """Length of the current recording."""
         return self._total_samples / RATE
 
-    def tail(self, begin: int, limit: int) -> tuple[np.ndarray, int]:
+    def tail(self, begin: int, limit: int) -> tuple[memoryview, int]:
         """Return what was recorded since the sample `begin`, `limit` samples at most, and where that starts."""
         with self._lock:
             first = max(begin, self._total_samples - limit)
             wanted, found, count = self._total_samples - first, 0, 0
             while found < wanted:
                 count += 1
-                found += len(self._blocks[-count])
+                found += len(self._blocks[-count]) // 2
             blocks = self._blocks[-count:] if count else []
-        if not blocks:
-            return np.zeros(0, dtype=np.int16), first
-        return np.concatenate(blocks)[-wanted:], first
+        return _samples(blocks)[found - wanted :], first
 
     def start(self, name: str = "") -> None:
         """Open the microphone. Raises `MicrophoneError`."""
@@ -122,14 +124,14 @@ class Recorder:
         try:
             sd = _sounddevice()
             extra = sd.WasapiSettings(auto_convert=True) if sys.platform == "win32" else None
-            self._stream = sd.InputStream(
+            self._stream = sd.RawInputStream(
                 RATE,
                 blocksize=RATE // 20,
-                device=_find(sd, name),
+                device=find_device(sd, name),
                 channels=1,
                 dtype="int16",
                 extra_settings=extra,
-                callback=lambda data, *_: self._add(data[:, 0].copy()),
+                callback=lambda data, *_: self._add(data),
                 finished_callback=self._failed.set,
             )
             self._stream.start()
@@ -138,20 +140,22 @@ class Recorder:
             log.exception("Microphone failed")
             raise MicrophoneError(tr("Микрофон недоступен. Проверьте подключение и доступ в Windows.")) from error
 
-    def _add(self, block: np.ndarray) -> None:
+    def _add(self, data) -> None:
+        """Keep a copy of a block of int16 samples: the buffer of the sound card is used again."""
+        block = bytes(data)
         with self._lock:
             self._blocks.append(block)
-            self._total_samples += len(block)
-        self.level = loudness(block)
+            self._total_samples += len(block) // 2
+        self.level = loudness(memoryview(block).cast("h"))
 
-    def _take(self) -> list[np.ndarray]:
+    def _take(self) -> list[bytes]:
         """Return the recorded blocks and forget them."""
         with self._lock:
             blocks, self._blocks, self._total_samples = self._blocks, [], 0
         self.level = 0.0
         return blocks
 
-    def stop(self) -> np.ndarray:
+    def stop(self) -> memoryview:
         """Close the microphone and return the samples."""
         stream, self._stream = self._stream, None
         if stream is not None:
@@ -160,8 +164,12 @@ class Recorder:
                 stream.close()
             except Exception:
                 log.exception("Microphone did not close cleanly")
-        blocks = self._take()
-        return np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.int16)
+        return _samples(self._take())
+
+
+def _samples(blocks: list[bytes]) -> memoryview:
+    """Join blocks into int16 samples. `.obj` of the result is the bytes themselves, without another copy."""
+    return memoryview(b"".join(blocks)).cast("h")
 
 
 class _FakeStream:
@@ -169,7 +177,7 @@ class _FakeStream:
 
     def __init__(self, path: str, add):
         with wave.open(path) as file:
-            add(np.frombuffer(file.readframes(file.getnframes()), dtype=np.int16))
+            add(file.readframes(file.getnframes()))
 
     def stop(self) -> None:
         """Nothing to stop."""
@@ -178,6 +186,8 @@ class _FakeStream:
 
 
 def _tone(path: Path, notes: list[int]) -> None:
+    import numpy as np
+
     parts = []
     for note in notes:
         t = np.arange(int(0.07 * 44100)) / 44100
@@ -205,6 +215,8 @@ def signal(kind: str) -> None:
 
 def play(path: Path) -> None:
     """Play a recording from the history; a second call stops the first."""
+    import numpy as np
+
     from speechpad.engine.media import decode
 
     sd = _sounddevice()

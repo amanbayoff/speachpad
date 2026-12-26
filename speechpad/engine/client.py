@@ -9,8 +9,8 @@ import threading
 from PySide6.QtCore import QObject, Signal
 
 from speechpad import packs
+from speechpad.engine import start
 from speechpad.engine.gpu import gpu_info, gpu_problem
-from speechpad.engine.worker import main as engine_main
 from speechpad.i18n import tr
 
 log = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ class Engine(QObject):
         self.device = self._choose()
         ours, theirs = self._context.Pipe()
         self._process = self._context.Process(
-            target=engine_main, args=(theirs, self._models, self.device, self._log_path), daemon=True
+            target=start.engine, args=(theirs, self._models, self.device, self._log_path), daemon=True
         )
         self._process.start()
         theirs.close()

@@ -5,8 +5,6 @@ import hashlib
 import logging
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,8 +24,10 @@ class DownloadError(Exception):
     """All addresses failed or the data is damaged."""
 
 
-def request(url: str, start: int = 0) -> urllib.request.Request:
+def request(url: str, start: int = 0):
     """Create a request that tells the server only the app name."""
+    import urllib.request  # Loaded at the first use: it is large and most starts of the program never need it.
+
     headers = {"User-Agent": f"{APP_NAME}/{VERSION}"}
     if start:
         headers["Range"] = f"bytes={start}-"
@@ -40,18 +40,28 @@ def allowed(url: str) -> bool:
     return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname == "127.0.0.1")
 
 
-class _OnlyHttps(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not allowed(newurl):
-            raise urllib.error.URLError("Redirect to an insecure address")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def _only_https():
+    """Return a handler that follows redirects only to safe addresses."""
+    import urllib.error
+    import urllib.request
+
+    class OnlyHttps(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not allowed(newurl):
+                raise urllib.error.URLError("Redirect to an insecure address")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return OnlyHttps()
 
 
 def open_url(url: str, start: int = 0):
     """Open an address. Only HTTPS is accepted, also after redirects (plain HTTP: this computer, for tests)."""
+    import urllib.error
+    import urllib.request
+
     if not allowed(url):
         raise urllib.error.URLError("Insecure address")
-    return urllib.request.build_opener(_OnlyHttps).open(request(url, start), timeout=20)
+    return urllib.request.build_opener(_only_https()).open(request(url, start), timeout=20)
 
 
 def sha256(path: Path) -> str:
@@ -73,6 +83,8 @@ def fetch(
     if target.exists() and target.stat().st_size == size and sha256(target) == checksum:
         progress(size)
         return
+    import urllib.error
+
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
     error: Exception | None = None

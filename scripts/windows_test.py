@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, features, autostart, power-failure,
+Steps: first-start, offline-start, dictation, window, modes, features, wake, measure, autostart, power-failure,
 update, setup-says <text> (with a setup as the program)
 """
 
@@ -162,6 +162,16 @@ class Target:
         self.root.focus_force()
         self.field.focus_set()
         self.until(lambda: False, 0.5)
+
+    def click(self) -> None:
+        """Click into the field. Windows lets a click bring a window to the front when `focus` may not."""
+        self.root.update()
+        x = self.field.winfo_rootx() + self.field.winfo_width() // 2
+        y = self.field.winfo_rooty() + self.field.winfo_height() // 2
+        USER.SetCursorPos(x, y)
+        USER.mouse_event(2, 0, 0, 0, 0)  # The left button goes down and up.
+        USER.mouse_event(4, 0, 0, 0, 0)
+        self.focus()
 
     def text(self) -> str:
         """Return what was typed."""
@@ -552,6 +562,112 @@ def features() -> None:
     stop_all()
 
 
+def program_processes() -> list[psutil.Process]:
+    """Return every process of the program."""
+    return [p for p in psutil.process_iter(["name"]) if p.info["name"] == EXE.name]
+
+
+def busy(processes: list[psutil.Process], seconds: float = 30) -> float:
+    """Return the processor time the processes took while waiting, in percent of one core."""
+    taken = lambda: sum(sum(p.cpu_times()[:2]) for p in processes)  # noqa: E731
+    before = taken()
+    time.sleep(seconds)
+    return round(100 * (taken() - before) / seconds, 2)
+
+
+def memory(processes: list[psutil.Process]) -> list[int]:
+    """Return the working set of each process in MiB."""
+    return [round(p.memory_info().rss / 2**20) for p in processes]
+
+
+def wake() -> None:
+    """The wake phrase: the model is downloaded, a quiet room costs nothing, the phrase starts a dictation."""
+    import wave
+
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).parents[1]))
+    os.environ["SPEECHPAD_MODELS"] = str(DATA / "models")
+    from speechpad import packs
+    from speechpad.engine.media import decode
+
+    packs.install(packs.WAKE)
+    check("the keyword model was downloaded and checked", packs.installed(packs.WAKE))
+
+    def sound(name: str, *parts) -> str:
+        with wave.open(name, "wb") as file:
+            file.setparams((1, 2, 16_000, 0, "NONE", ""))
+            for part in parts:
+                samples = (
+                    np.zeros(int(part * 16_000))
+                    if isinstance(part, float)
+                    else np.concatenate(list(decode(part))) * 32767
+                )
+                file.writeframes(samples.astype(np.int16).tobytes())
+        return str(Path(name).resolve())
+
+    silence = sound("silence.wav", 1.0)
+    # The other program gets the cursor while the room is still quiet.
+    said = sound("wake.wav", 12.0, "tests/hey_speechbot.ogg", 1.0, "tests/uzbek.ogg")
+    settings(wake_enabled=True, wake_word="Hey Speechbot", wake_actions=["dictation"], load="first")
+
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_FAKE_WAKE=silence)
+    window().close()
+    time.sleep(8)
+    processes = program_processes()
+    check("a listening process runs beside the program", len(processes) == 2, len(processes))
+    say(f"MEASURE wake idle_cpu_pct={busy(processes)} rss_mib={memory(processes)}")
+    stop_all()
+
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_FAKE_WAKE=said)
+    window().close()
+    target = Target()
+    target.click()
+    took = target.until(target.text, 90)
+    check("the wake phrase started a dictation that was typed", took > 0, repr(target.text()))
+    check("and it ended by itself", "internet" in target.text().lower())
+    settings(wake_enabled=False)
+    target.root.destroy()
+    stop_all()
+
+
+def measure() -> None:
+    """How long the program takes to start and to type, and what it costs while it waits. Numbers only."""
+    settings(wizard_done=True, check_updates=False, wake_enabled=False, load="first", ui_language="ru")
+    starts = []
+    for _ in range(5):
+        began = time.monotonic()
+        start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+        window()
+        starts.append(time.monotonic() - began)
+        stop_all()
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+    time.sleep(10)
+    processes = program_processes()
+    say(f"MEASURE start_s={sorted(starts)[2]:.2f} idle_cpu_pct={busy(processes)} rss_mib={memory(processes)}")
+    target = Target()
+    target.click()
+    times, taken = [], 0.0
+    for number in range(6):
+        before = target.text()
+        hotkey()
+        target.until(lambda: False, 0.7)
+        cpu = sum(sum(p.cpu_times()[:2]) for p in program_processes())
+        hotkey()
+        times.append(target.until(lambda before=before: len(target.text()) > len(before)))
+        target.until(lambda: False, 1.5)
+        if number:  # The first one also loads the model.
+            taken += sum(sum(p.cpu_times()[:2]) for p in program_processes()) - cpu
+    say(
+        f"MEASURE first_dictation_s={times[0]:.2f} warm_dictation_s={sorted(times[1:])[2]:.2f} "
+        f"dictation_cpu_s={taken / 5:.2f} rss_mib={memory(program_processes())}"
+    )
+    target.root.destroy()
+    stop_all()
+    settings(check_updates=True)  # The update tests that follow need it.
+
+
 def autostart() -> None:
     """The switch writes the Run key, and that command starts the program without a window."""
     import winreg
@@ -643,6 +759,8 @@ say(
     "window": frame,
     "modes": modes,
     "features": features,
+    "wake": wake,
+    "measure": measure,
     "autostart": autostart,
     "update": update,
     "power-failure": power_failure,

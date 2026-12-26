@@ -6,6 +6,7 @@ import psutil
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLineEdit,
@@ -17,12 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from speechpad import APP_NAME, VERSION, ai, audio, packs, updater
+from speechpad import APP_NAME, VERSION, ai, audio, packs, updater, wake_words
 from speechpad.app import megabytes
 from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
-from speechpad.paths import data_dir
+from speechpad.paths import data_dir, models_folder
 from speechpad.text import snippets
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm
@@ -388,10 +389,13 @@ class PackRow(QWidget):
         self.refresh()
 
     def _delete(self) -> None:
-        if self.app.recording or self.app.engine.busy:
+        if self.pack is packs.WAKE:
+            self.app.wake.stop()  # It holds the files open.
+        elif self.app.recording or self.app.engine.busy:
             self.app.notice.emit(tr("Сейчас идёт распознавание"), "info")
             return
-        self.app.engine.unload()
+        else:
+            self.app.engine.unload()
         try:
             packs.remove(self.pack)
         except OSError:
@@ -738,6 +742,92 @@ class MicrophonePage(SettingsPage):
     def hidden(self) -> None:
         """Turn the microphone off."""
         self.test.hide_test()
+
+
+class WakePage(SettingsPage):
+    """The phrase that starts the program without hands."""
+
+    def __init__(self, app):
+        super().__init__(app, tr("Слово пробуждения"))
+        card = self.group(tr("Голосовая активация"))
+        self.toggle(
+            card,
+            "wake_enabled",
+            tr("Слушать слово пробуждения"),
+            tr("Микрофон слушает постоянно, всё на этом компьютере: в интернет ничего не отправляется"),
+        )
+        self.word = QComboBox(editable=True, insertPolicy=QComboBox.InsertPolicy.NoInsert)
+        self.word.addItems(wake_words.PRESETS)
+        self.word.setMinimumWidth(250)
+        self.word.wheelEvent = lambda event: event.ignore()
+        self.word.lineEdit().setMaxLength(wake_words.MAX_LENGTH)
+        self.word.lineEdit().editingFinished.connect(self._word)
+        self.word.activated.connect(self._word)
+        card.setting(
+            tr("Слово пробуждения"),
+            self.word,
+            tr("Выберите готовое или напишите своё английскими словами, например «Hey Computer»"),
+        )
+        self.problem = label("", "error", wrap=True)
+        card.add(self.problem)
+
+        card = self.group(tr("После пробуждения"))
+        self.actions = {}
+        for key, title, hint in (
+            ("dictation", tr("Начать диктовку"), tr("Запись остановится сама, когда вы замолчите")),
+            (
+                "commands",
+                tr("Голосовые команды"),
+                tr("Без диктовки: выполняется только фраза, которая целиком является командой"),
+            ),
+            ("window", tr("Открыть окно"), tr("Показать окно программы")),
+        ):
+            box = Toggle(False, lambda _, k=key: self._actions(k))
+            card.setting(title, box, hint)
+            self.actions[key] = box
+
+        card = self.group(tr("Модель"))
+        card.add(PackRow(app, packs.WAKE, tr("Распознаёт только слово пробуждения, только на английском.")))
+        self.body.addStretch(1)
+        self.refresh()
+
+    def _word(self, *_) -> None:
+        text = " ".join(self.word.currentText().split())
+        if text != self.app.settings["wake_word"] and not wake_words.problem(text):
+            self.app.change(wake_word=text)
+        else:
+            self._check(text)
+
+    def _check(self, text: str) -> None:
+        problem = wake_words.problem(text) or self._unknown(text) or wake_words.warning(text)
+        self.problem.setText(problem)
+        self.problem.setVisible(bool(problem))
+
+    @staticmethod
+    def _unknown(text: str) -> str:
+        """Ask the dictionary of the model, when it is downloaded."""
+        if not packs.installed(packs.WAKE):
+            return ""
+        try:
+            wake_words.keywords(text, wake_words.pieces(models_folder() / packs.WAKE.folder / "bpe.model"))
+        except (ValueError, OSError) as error:
+            return str(error)
+        return ""
+
+    def _actions(self, key: str) -> None:
+        chosen = [k for k, box in self.actions.items() if box.isChecked()]
+        if chosen:
+            self.app.change(wake_actions=chosen)
+        else:  # At least one action stays.
+            self.actions[key].select(True)
+
+    def refresh(self) -> None:
+        """Show the settings."""
+        super().refresh()
+        self.word.setCurrentText(self.app.settings["wake_word"])
+        self._check(self.app.settings["wake_word"])
+        for key, box in self.actions.items():
+            box.select(key in self.app.settings["wake_actions"])
 
 
 class AiPage(SettingsPage):
