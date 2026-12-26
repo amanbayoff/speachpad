@@ -177,6 +177,13 @@ jobs:
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
+          # And this version once more, right after it: the machine of a build is not steady.
+          Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          "This version again"
+          python scripts/windows_test.py $env:EXE measure
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
       - name: Offline setups
         if: ${{ !cancelled() && env.EXE }}
         run: |
