@@ -100,4 +100,4 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 
 ## Hali sinalmagan
 
-NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.
+NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, uyg'otish so'zi haqiqiy ovozda (faqat sintez ovozi bilan sinalgan), haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi. Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.
