@@ -21,14 +21,20 @@ from speechpad.audio import RATE, find_device
 
 log = logging.getLogger("wake")
 
-BLOCK = RATE // 10
+BLOCK = RATE // 5  # 200 ms: half as many wake-ups as with 100 ms, for 0.1 s of delay.
 QUIETEST = 0.004  # Below this loudness (-48 dB) nothing is speech, however quiet the room is.
 ABOVE_ROOM = 2.5  # How much louder than the noise of the room a voice is.
-PREROLL = 8  # Blocks kept from before the speech was noticed: the first sound of the phrase must not be cut.
-HANGOVER = 8  # Blocks without speech after which the keyword model stops.
-END_OF_SPEECH = 20  # Blocks of silence that end what is dictated after the phrase.
-NOTHING_SAID = 60  # Blocks without any speech after which the dictation is given up.
-SETTLE = 6  # Blocks right after the phrase (its end, the start signal) that are not taken for the dictation.
+
+
+def _blocks(seconds: float) -> int:
+    return round(seconds * RATE / BLOCK)
+
+
+PREROLL = _blocks(0.8)  # Kept from before the speech was noticed: the first sound of the phrase must not be cut.
+HANGOVER = _blocks(0.8)  # Without speech after which the keyword model stops.
+END_OF_SPEECH = _blocks(2.0)  # Silence that ends what is dictated after the phrase.
+NOTHING_SAID = _blocks(6.0)  # Without any speech after which the dictation is given up.
+SETTLE = _blocks(0.6)  # Right after the phrase (its end, the start signal): not taken for the dictation.
 RETRY = 5.0  # Seconds between two attempts to open a microphone that does not work.
 
 
@@ -127,7 +133,7 @@ class Ear:
             return ""
         level = float(np.sqrt(np.mean(np.square(samples, dtype=np.float32)))) / 32768
         # The floor follows a quieter room at once and a louder one slowly.
-        self._floor = min(level, self._floor * 1.01) if level > self._floor else max(level, QUIETEST / ABOVE_ROOM)
+        self._floor = min(level, self._floor * 1.02) if level > self._floor else max(level, QUIETEST / ABOVE_ROOM)
         loud = level > max(self._floor * ABOVE_ROOM, QUIETEST)
         if self.mode == "follow":
             return self._follow(samples, loud)
