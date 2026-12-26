@@ -32,6 +32,7 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 | Nima | Qanday |
 |---|---|
 | Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma **Настройки → Горячие клавиши** bo'limida, usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
+| Tugmasiz boshlash | **Настройки → Слово пробуждения**: yoqing va «Hey Speechbot» deng (pastga qarang) |
 | Boshqa tilda yozish | **Горячие клавиши → Вторая клавиша записи**: masalan, asosiy tugma o'zbekcha, ikkinchisi ruscha |
 | Oxirgi matnni yana qo'yish | **Горячие клавиши → Повторная вставка** ga tugma tanlang |
 | Interfeys tili (rus, o'zbek lotin/kirill, qozoq) | **Настройки → Вид и запуск → Язык интерфейса** |
@@ -54,6 +55,15 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 | Xotirani bo'shatish | **Настройки → Модели и память → Освободить**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
 
 Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
+
+### Uyg'otish so'zi (ixtiyoriy)
+
+Odatda o'chiq. **Настройки → Слово пробуждения** da yoqiladi va modelini (≈17 MB, ingliz tili) bir marta yuklaysiz. Keyin mikrofon doim tinglaydi, lekin hammasi kompyuterning o'zida: internetga hech narsa yuborilmaydi.
+
+- So'z inglizcha bo'lishi kerak: «Hey Speechbot» (odatdagi), «Hey Computer» yoki o'zingizniki. Signaldan keyin gapiring, jim bo'lsangiz yozuv o'zi to'xtaydi.
+- Uyg'otgandan keyin: diktovka, faqat ovozli buyruq yoki oynani ochish.
+- Yonidagi video yoki odam shu so'zni aytsa ham dastur ishga tushadi.
+- Oflayn installerlarda ham bu model yo'q: uni internet bor paytda yuklash kerak.
 
 ### Videokarta (ixtiyoriy)
 

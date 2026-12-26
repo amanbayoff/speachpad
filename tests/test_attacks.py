@@ -305,3 +305,31 @@ def test_hostile_profiles(tmp_path, profile):
     settings = Settings(path)
     assert settings["profiles"] == []
     assert settings["ui_language"] == "ru"
+
+
+def test_a_settings_file_cannot_turn_on_the_listening_microphone(app, tmp_path):  # noqa: F811
+    hostile = {"wake_enabled": True, "wake_word": "the", "wake_actions": ["dictation", "window"]}
+    (tmp_path / "theirs.json").write_text(json.dumps({"app": "SpeechPad", "settings": hostile}), encoding="utf-8")
+    app.import_settings(str(tmp_path / "theirs.json"))
+    assert not app.settings["wake_enabled"] and app.settings["wake_word"] == "Hey Speechbot"
+    assert app.settings["wake_actions"] == ["dictation"] and not app.wake.running
+
+
+def test_a_model_archive_writes_only_into_its_folder(tmp_path):
+    """Whatever the names in an archive are, only the listed ones are written, under their last part."""
+    import io
+    import tarfile
+
+    from speechpad import packs
+
+    archive = tmp_path / "model.tar.bz2"
+    with tarfile.open(archive, "w:bz2") as tar:
+        for name in ("../../evil.txt", "model/tokens.txt"):
+            info = tarfile.TarInfo(name)
+            info.size = 4
+            tar.addfile(info, io.BytesIO(b"data"))
+    target = tmp_path / "models" / "wake"
+    target.parent.mkdir()
+    packs._unpack(archive, ("model/tokens.txt",), target)
+    assert [p.name for p in target.iterdir()] == ["tokens.txt"]
+    assert not list(tmp_path.glob("**/evil.txt"))

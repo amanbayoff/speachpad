@@ -61,7 +61,8 @@ def _usable(sd, device) -> bool:
     return sys.platform != "win32" or sd.query_hostapis(device["hostapi"])["name"] == "Windows WASAPI"
 
 
-def _find(sd, name: str) -> int | None:
+def find_device(sd, name: str) -> int | None:
+    """Return the index of an input device, `None` for the default one."""
     if name:
         for index, device in enumerate(sd.query_devices()):
             if device["name"] == name and _usable(sd, device):
@@ -125,7 +126,7 @@ class Recorder:
             self._stream = sd.InputStream(
                 RATE,
                 blocksize=RATE // 20,
-                device=_find(sd, name),
+                device=find_device(sd, name),
                 channels=1,
                 dtype="int16",
                 extra_settings=extra,

@@ -35,6 +35,12 @@ jobs:
         run: |
           ruff check speechpad scripts tests
           if ($LASTEXITCODE) { exit 1 }
+          # The tests of the wake phrase use the real keyword model (6 MB unpacked).
+          $env:SPEECHPAD_MODELS = "$PWD\wake-models"
+          python -c "from speechpad import packs; packs.install(packs.WAKE)"
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item Env:SPEECHPAD_MODELS
+          $env:SPEECHPAD_WAKE_TEST_MODELS = "$PWD\wake-models"
           pytest -q
       - name: Build
         run: |
@@ -107,6 +113,19 @@ jobs:
       - name: Test profiles, more hotkeys and the Uzbek interface
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE features
+      - name: Test the wake phrase without internet
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
+          python scripts/windows_test.py $env:EXE wake
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          exit $code
+      - name: Measure this version
+        if: ${{ !cancelled() && env.EXE }}
+        continue-on-error: true
+        run: python scripts/windows_test.py $env:EXE measure
       - name: Test the start with Windows
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE autostart
@@ -147,6 +166,13 @@ jobs:
           $left = (Get-ChildItem -Recurse -File $shared).Name
           if ("$left" -ne "my document.txt") { throw "Left in the shared folder: $left" }
           "PASS  files of the user survive the uninstall"
+      - name: Measure the last release, to compare
+        if: ${{ !cancelled() && env.EXE }}
+        continue-on-error: true
+        run: |
+          if (-not (Test-Path old)) { "No other release to compare with"; exit 0 }
+          Start-Process (Get-Item old/*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          python scripts/windows_test.py $env:EXE measure
       - name: Offline setups
         if: ${{ !cancelled() && env.EXE }}
         run: |

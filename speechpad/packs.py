@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -27,7 +28,7 @@ _M = "multilingual_v2_rnnt"
 
 @dataclass(frozen=True)
 class Item:
-    """One file to download. For a wheel (zip) `members` are extracted and the archive is deleted."""
+    """One file to download. For an archive (wheel or tar) `members` are extracted and the archive is deleted."""
 
     name: str
     size: int
@@ -44,6 +45,7 @@ class Pack:
     revision: str
     title: str
     items: tuple[Item, ...] = field(repr=False)
+    folder: str = "cuda"  # Where the members of its archives go, inside the folder of the models.
 
     @property
     def size(self) -> int:
@@ -148,7 +150,43 @@ GPU = Pack(
         ),
     ),
 )
-PACKS = {p.key: p for p in (BASE, GPU)}
+_KWS = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+_PART = "epoch-12-avg-2-chunk-16-left-64"
+# English keyword spotting model of the sherpa-onnx project (Apache 2.0), only for the wake phrase.
+WAKE = Pack(
+    "wake",
+    "1",
+    "Модель слова пробуждения",
+    (
+        Item(
+            f"{_KWS}.tar.bz2",
+            17626723,
+            "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
+            (f"https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/{_KWS}.tar.bz2",),
+            tuple(
+                f"{_KWS}/{name}"
+                for name in (
+                    f"encoder-{_PART}.int8.onnx",
+                    f"decoder-{_PART}.onnx",
+                    f"joiner-{_PART}.int8.onnx",
+                    "tokens.txt",
+                    "bpe.model",
+                )
+            ),
+        ),
+    ),
+    folder="wake",
+)
+PACKS = {p.key: p for p in (BASE, GPU, WAKE)}
+
+
+def _unpacked_folder(pack: Pack) -> Path:
+    return cuda_folder() if pack.folder == "cuda" else models_folder() / pack.folder
+
+
+def _members(pack: Pack) -> list[Path]:
+    """Return where the files taken from archives are."""
+    return [_unpacked_folder(pack) / m.rsplit("/", 1)[1] for i in pack.items for m in i.members]
 
 
 FRESH_SECONDS = 5.0  # After that a file somebody else deleted is noticed.
@@ -170,8 +208,10 @@ def _complete(pack: Pack) -> bool:
     folder = models_folder()
     try:
         # A model file that was deleted or cut later (disk cleaning, antivirus) must be noticed too.
-        return (folder / f"{pack.key}.ok").read_text() == pack.revision and all(
-            (folder / i.name).stat().st_size == i.size for i in pack.items if not i.members
+        return (
+            (folder / f"{pack.key}.ok").read_text() == pack.revision
+            and all((folder / i.name).stat().st_size == i.size for i in pack.items if not i.members)
+            and (pack.folder == "cuda" or all(path.exists() for path in _members(pack)))
         )
     except OSError:
         return False
@@ -193,7 +233,7 @@ def _was_unpacked(pack: Pack) -> bool:
         done = (models_folder() / f"{pack.key}.ok").read_text() == pack.revision
     except OSError:
         return False
-    return done and all((cuda_folder() / m.rsplit("/", 1)[1]).exists() for i in pack.items for m in i.members)
+    return done and all(path.exists() for path in _members(pack))
 
 
 def remove(pack: Pack) -> None:
@@ -207,8 +247,8 @@ def remove(pack: Pack) -> None:
             continue
         for name in (item.name, item.name + ".part"):
             (folder / name).unlink(missing_ok=True)
-    if pack is GPU:
-        shutil.rmtree(cuda_folder(), ignore_errors=True)
+    if pack is GPU or pack is WAKE:
+        shutil.rmtree(_unpacked_folder(pack), ignore_errors=True)
 
 
 def needed_space(pack: Pack) -> int:
@@ -234,7 +274,7 @@ def install(pack: Pack, progress=lambda done, total: None, stop: threading.Event
                 list(item.urls), archive, item.sha256, item.size, lambda n, b=before: progress(b + n, pack.size), stop
             )
             if item.members:
-                _unpack(archive, item.members)
+                _unpack(archive, item.members, _unpacked_folder(pack))
                 ready.touch()
                 archive.unlink()
         before += item.size
@@ -245,9 +285,18 @@ def install(pack: Pack, progress=lambda done, total: None, stop: threading.Event
     _known.clear()
 
 
-def _unpack(archive: Path, members: tuple[str, ...]) -> None:
-    target = cuda_folder()
+def _unpack(archive: Path, members: tuple[str, ...], target: Path) -> None:
+    """Take the named files out of an archive. Only their last names are used: nothing lands elsewhere."""
     target.mkdir(exist_ok=True)
+    if archive.name.endswith(".tar.bz2"):
+        with tarfile.open(archive, "r:bz2") as tar:
+            for member in members:
+                source = tar.extractfile(member)  # Reads the content; links are never followed to the disk.
+                if source is None:
+                    raise net.DownloadError(tr("Файл повреждён при загрузке"))
+                with source, (target / member.rsplit("/", 1)[1]).open("wb") as file:
+                    shutil.copyfileobj(source, file, 1 << 20)
+        return
     with zipfile.ZipFile(archive) as wheel:
         for member in members:
             with wheel.open(member) as source, (target / member.rsplit("/", 1)[1]).open("wb") as file:

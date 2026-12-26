@@ -41,6 +41,7 @@ from speechpad.ui.settings_pages import (
     MicrophoneTest,
     ModelsPage,
     StoragePage,
+    WakePage,
     hotkey_field,
     model_rows,
 )
@@ -63,6 +64,7 @@ SETTINGS = [
     ("commands", "Команды и словарь", "command", CommandsPage),
     ("profiles", "Профили программ", "apps", ProfilesPage),
     ("microphone", "Микрофон и звук", "mic", MicrophonePage),
+    ("wake", "Слово пробуждения", "wave", WakePage),
     ("models", "Модели и память", "chip", ModelsPage),
     ("ai", "Исправление ИИ", "spark", AiPage),
     ("storage", "Хранение данных", "storage", StoragePage),
@@ -623,6 +625,7 @@ class Interface:
         self.tray.show()
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
+        app.window_wanted.connect(self._show_window)
         app.updater.found.connect(self._update_found)
         app.updater.ready.connect(self._update_ready)
         qt.styleHints().colorSchemeChanged.connect(self._system_theme)
@@ -654,6 +657,9 @@ class Interface:
             widget.hide()
             widget.deleteLater()
         self.app.status_changed.emit()
+
+    def _show_window(self) -> None:
+        self.window.show_front()
 
     @staticmethod
     def quit() -> None:

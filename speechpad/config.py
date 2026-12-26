@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 
+from speechpad import wake_words
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
@@ -65,6 +66,9 @@ DEFAULTS = {
     "ai_url": "http://127.0.0.1:11434/v1",
     "ai_model": "",
     "ai_prompt": "",
+    "wake_enabled": False,
+    "wake_word": wake_words.DEFAULT,
+    "wake_actions": ["dictation"],
     "wizard_done": False,
     "check_updates": True,
     "last_update_check": "",
@@ -120,6 +124,10 @@ def _valid(key: str, value) -> bool:
         return False
     if key in _CHOICES:
         return value in _CHOICES[key]
+    if key == "wake_word":
+        return len(value) <= wake_words.MAX_LENGTH
+    if key == "wake_actions":
+        return bool(value) and all(v in wake_words.ACTIONS for v in value) and len(set(map(str, value))) == len(value)
     if key == "languages":
         return bool(value) and all(v in LANGUAGES for v in value)
     if key == "command_languages":

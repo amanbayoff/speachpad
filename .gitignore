@@ -12,6 +12,8 @@ models/
 *.ogg
 !speechpad/assets/sample.ogg
 !tests/uzbek.ogg
+!tests/hey_speechbot.ogg
+!tests/hey_siri.ogg
 *.flac
 *.mp3
 .pytest_cache/
