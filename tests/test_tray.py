@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import multiprocessing as mp
+import sys
 import threading
 import time
 from pathlib import Path
@@ -204,7 +205,7 @@ def ui(app, qt):  # noqa: F811
     return interface
 
 
-def test_the_program_leaves_when_nobody_uses_it(ui, app, monkeypatch):  # noqa: F811
+def test_the_program_leaves_when_nobody_uses_it(ui, app, qt, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tray, "keep_clipboard", lambda: app.successor.log.append("clipboard"))
     app.used()
     assert app._rest_timer.isActive() and app._rest_timer.interval() == 15 * 60_000
@@ -212,6 +213,9 @@ def test_the_program_leaves_when_nobody_uses_it(ui, app, monkeypatch):  # noqa: 
     assert app._rest_timer.interval() == 5 * 60_000
     app._unload_when_free()  # The model and the program leave together.
     assert app.successor.log == ["prepare"]
+    app.successor.log.clear()
+    app._rest_timer.start(1)
+    until(qt, lambda: app.successor.log == ["prepare"])
     ui._successor_ready(True)
     assert app.successor.log == ["prepare", "clipboard", "server", "go", "quit"]
     assert app._closed and not app._rest_timer.isActive()
@@ -264,8 +268,11 @@ def test_the_program_stays_while_it_is_needed(ui, app, monkeypatch, reason):  # 
 
 
 def test_a_background_program_that_does_not_start(qt, monkeypatch, tmp_path):  # noqa: F811
-    for content, good in (("#!/bin/sh\nexit 3\n", False), ("#!/bin/sh\necho ready\nread word\n", True)):
-        file = tmp_path / "tray"
+    bad, fine = "#!/bin/sh\nexit 3\n", "#!/bin/sh\necho ready\nread word\n"
+    if sys.platform == "win32":
+        bad, fine = "@exit 3\n", "@echo ready\n@set /p word=\n"
+    for content, good in ((bad, False), (fine, True)):
+        file = tmp_path / "tray.bat"
         file.write_text(content)
         file.chmod(0o755)
         monkeypatch.setattr(tray, "program", lambda file=file: file)

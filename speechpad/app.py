@@ -134,7 +134,7 @@ class App(QObject):
         self._update_timer = QTimer(self, interval=6 * 3600_000, timeout=self._check_updates_if_due)
         self._preview_timer = QTimer(self, singleShot=True, timeout=self._ask_preview)
         self._duck_timer = QTimer(self, singleShot=True, timeout=self._duck)
-        self._rest_timer = QTimer(self, singleShot=True, timeout=self.rest_wanted)
+        self._rest_timer = QTimer(self, singleShot=True, timeout=self.rest_wanted.emit)
         self.status_changed.connect(self.used)
         self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
 
