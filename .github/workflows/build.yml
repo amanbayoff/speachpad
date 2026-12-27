@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item Env:SPEECHPAD_MODELS
           $env:SPEECHPAD_WAKE_TEST_MODELS = "$PWD\wake-models"
-          pytest -q | Tee-Object tests.log
+          pytest -q -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true | Tee-Object tests.log
           $code = $LASTEXITCODE
           "Exit code of the tests: $code"
           # A process that ended in the middle says nothing: show where it was.

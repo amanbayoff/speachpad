@@ -29,13 +29,13 @@ class Background:
         self.handoff = tray.Handoff(ours)
         head = {"slot": slot, "window": window, "held": held, "state": state}
         self.got = []
-        for message in (b"S" + json.dumps(head).encode(), *before):
-            self.theirs.send_bytes(message)
-        self.after = after
+        self.before, self.after = (b"S" + json.dumps(head).encode(), *before), after
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
         try:
+            for message in self.before:  # On Windows this waits for the reader.
+                self.theirs.send_bytes(message)
             while True:
                 self.got.append(self.theirs.recv_bytes())
                 if self.got[-1] == b"R":
@@ -50,6 +50,19 @@ class Background:
                     self.theirs.send_bytes(b"E")
         except (EOFError, OSError):
             self.got.append(b"closed")
+
+
+def send(conn, *messages):
+    """Write from a thread: on Windows a large message waits for its reader."""
+
+    def run():
+        try:
+            for message in messages:
+                conn.send_bytes(message)
+        except OSError:  # It was refused and closed.
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def until(qt, condition):  # noqa: F811
@@ -160,18 +173,14 @@ def test_only_a_real_name_of_a_pipe_is_used():
 def test_a_strange_other_side_is_refused(messages):
     ours, theirs = mp.Pipe()
     handoff = tray.Handoff(ours)
-    for message in messages:
-        theirs.send_bytes(message)
-    if messages and messages[0][:1] == b"P":
-        theirs.send_bytes(b"K")
+    send(theirs, *messages, *([b"K"] if messages and messages[0][:1] == b"P" else []))
     assert not handoff.join(0.2)
 
 
 def test_a_recording_has_a_limit(monkeypatch):
     monkeypatch.setattr(tray, "_MOST", 5000)
     ours, theirs = mp.Pipe()
-    for _ in range(4):
-        theirs.send_bytes(b"P" + bytes(2000))
+    send(theirs, *[b"P" + bytes(2000)] * 4)
     assert not tray.Handoff(ours).join(0.2)
 
 

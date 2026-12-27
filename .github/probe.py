@@ -33,12 +33,14 @@ for turn in range(3):
     hotkey()
     took = target.until(lambda: len(target.text()) > len(before), 60)
     target.until(lambda: False, 2)
-    say(f"REAL {turn} parked={ok:.1f} took={took:.2f} text={target.text()[len(before):]!r}")
+    say(f"REAL {turn} parked={ok:.1f} took={took:.2f} text={target.text()[len(before) :]!r}")
     newest = max((DATA / "audio").glob("*.ogg"), key=lambda p: p.stat().st_mtime, default=None)
     if newest:
         sound = np.concatenate(list(decode(str(newest))))
         loud = np.flatnonzero(np.abs(sound) > 0.02)
-        say(f"REAL length={len(sound) / 16000:.2f} peak={np.abs(sound).max():.2f} "
-            f"first sound at {loud[0] / 16000 if len(loud) else -1:.2f} s")
+        say(
+            f"REAL length={len(sound) / 16000:.2f} peak={np.abs(sound).max():.2f} "
+            f"first sound at {loud[0] / 16000 if len(loud) else -1:.2f} s"
+        )
 say((DATA / "speechpad.log").read_text(encoding="utf-8")[-5000:])
 stop_all()
