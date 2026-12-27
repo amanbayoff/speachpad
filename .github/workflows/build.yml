@@ -111,6 +111,13 @@ jobs:
           $code = $LASTEXITCODE
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test sixty dictations in a row
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          python scripts/windows_test.py $env:EXE soak
+          $code = $LASTEXITCODE
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          exit $code
       - name: Test the light model without internet
         if: ${{ !cancelled() && env.EXE }}
         run: |

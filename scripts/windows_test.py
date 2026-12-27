@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -371,13 +372,100 @@ def dictation() -> None:
     stop_all()
 
 
+# Like Word, Excel and browsers, it promises the text and gives it only when somebody asks: then it hangs.
 HUNG = """
-import time, tkinter
-root = tkinter.Tk(); root.withdraw()
-root.clipboard_clear(); root.clipboard_append("held by a frozen program"); root.update()
+import ctypes, time
+from ctypes import wintypes
+user = ctypes.windll.user32
+user.CreateWindowExW.restype = wintypes.HWND
+user.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+window = wintypes.HWND(user.CreateWindowExW(0, "STATIC", "frozen", 0, 0, 0, 0, 0, None, None, None, None))
+assert user.OpenClipboard(window) and user.EmptyClipboard()
+user.SetClipboardData(13, None)
+user.CloseClipboard()
 print("ready", flush=True)
 time.sleep(45)
 """
+
+
+def hung(pid: int) -> bool:
+    """Whether Windows says «not responding» about a window of the program: it took no input for five seconds."""
+    user, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    def visit(handle, _):
+        owner = ctypes.c_ulong()
+        user.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(owner))
+        if owner.value == pid and user.IsHungAppWindow(ctypes.c_void_p(handle)):
+            found.append(handle)
+        return 1
+
+    user.EnumWindows(visit, None)
+    return bool(found)
+
+
+def soak() -> None:
+    """Many dictations in a row with different things in the clipboard: nothing may freeze, grow or end."""
+    import win32clipboard
+
+    count = int(os.environ.get("SOAK", "60"))
+    settings(
+        wizard_done=True,
+        check_updates=False,
+        model=os.environ.get("SOAK_MODEL", "base"),
+        load="start",
+        ui_language="ru",
+        profiles=[],
+    )
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    wait(engines, 20)
+    time.sleep(8)
+    if limit := int(os.environ.get("SOAK_LIMIT_MIB", "0")):  # As if other programs needed the memory.
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel.OpenProcess(0x500, False, engines()[0].pid))
+        sizes = ctypes.c_size_t(2**20), ctypes.c_size_t(limit * 2**20)
+        check("the memory is limited", kernel.SetProcessWorkingSetSizeEx(handle, *sizes, 4), f"{limit} MiB")
+    target = Target()
+    program = engines()[0].parent()
+    user, begin, frozen, missed = ctypes.windll.user32, None, 0, 0
+
+    def state() -> dict:
+        handle = ctypes.windll.kernel32.OpenProcess(0x400, False, program.pid)
+        gui = [user.GetGuiResources(ctypes.c_void_p(handle), kind) for kind in (0, 1)]
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        private = [round(p.memory_info().private / 2**20) for p in (program, *engines())]
+        return {"private_mib": private, "handles": program.num_handles(), "threads": program.num_threads(), "gui": gui}
+
+    for number in range(count):
+        if number == 5:
+            begin = state()
+        win32clipboard.OpenClipboard()
+        win32clipboard.EmptyClipboard()
+        if number % 3 == 0:
+            win32clipboard.SetClipboardText("text " * 20_000)
+        elif number % 3 == 1:  # A picture of the whole screen.
+            head = struct.pack("<IiiHHIIiiII", 40, 1920, 1080, 1, 32, 0, 0, 0, 0, 0, 0)
+            win32clipboard.SetClipboardData(8, head + bytes(1920 * 1080 * 4))
+        win32clipboard.CloseClipboard()
+        if number % 10 == 9:
+            main.close()
+        elif number % 10 == 0 and number:
+            subprocess.Popen([str(EXE)])
+        target.click()
+        before = target.text()
+        hotkey()
+        target.until(lambda: False, 0.4)
+        hotkey()
+        missed += target.until(lambda before=before: len(target.text()) > len(before), 20) <= 0
+        frozen += hung(program.pid)
+        target.until(lambda: False, 1)
+    say(f"MEASURE soak dictations={count} frozen={frozen} missed={missed} begin={begin} end={state()}")
+    check("the program is alive after many dictations", program.is_running() and not frozen and not missed)
+    target.root.destroy()
+    stop_all()
+    settings(load="first")
 
 
 def hung_clipboard() -> None:
@@ -387,6 +475,7 @@ def hung_clipboard() -> None:
     window().close()
     wait(engines, 20)
     time.sleep(6)
+    pid = engines()[0].parent().pid
     target = Target()
     target.click()
     other = subprocess.Popen([sys.executable, "-c", HUNG], stdout=subprocess.PIPE, text=True)
@@ -396,7 +485,14 @@ def hung_clipboard() -> None:
     hotkey()
     target.until(lambda: False, 0.7)
     hotkey()
-    took = target.until(target.text, 70)
+    began, took, silent = time.monotonic(), -1.0, 0
+    while time.monotonic() - began < 20:
+        target.until(lambda: False, 0.1)
+        if took < 0 and target.text():
+            took = time.monotonic() - began
+        silent += hung(pid)
+    say(f"MEASURE hung_window: Windows called the program frozen in {silent} checks")
+    check("the window answers all the time", not silent)
     say(f"MEASURE hung_clipboard_s={took:.1f}")
     check("a frozen program does not freeze ours", 0 < took < 15, f"{took:.1f} s: {target.text()[:100]!r}")
     other.kill()
@@ -518,6 +614,7 @@ def modes() -> None:
     """Esc cancels; a held key records until it is let go."""
     target = Target()
     texts = lambda: len(list((DATA / "audio").glob("*.ogg")))  # noqa: E731
+    kept = texts()  # Of the tests before.
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     main = window()
     time.sleep(1.5)
@@ -530,7 +627,7 @@ def modes() -> None:
     centered("SpeechPad: сообщение")
     picture("cancelled")
     target.until(lambda: False, 8)
-    check("Esc cancels the recording", not target.text() and not texts(), repr(target.text()))
+    check("Esc cancels the recording", not target.text() and texts() == kept, repr(target.text()))
     hotkey()
     target.until(lambda: False, 0.4)
     hotkey()
@@ -830,6 +927,7 @@ say(
     "dictation": dictation,
     "lite": lite,
     "hung-clipboard": hung_clipboard,
+    "soak": soak,
     "window": frame,
     "modes": modes,
     "features": features,

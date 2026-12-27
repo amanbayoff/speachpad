@@ -99,6 +99,8 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Uninstall `{app}` papkasini butunlay o'chirmasin: foydalanuvchi begona fayllari bor papkani tanlagan bo'lishi mumkin.
 - `sherpa-onnx` o'z `onnxruntime.dll` ini olib keladi: uni faqat tinglash jarayonida import qil, asosiy dvigatel bilan bir jarayonga qo'shma.
 - Import qilingan sozlama `wake_*` ni ham o'zgartirmaydi: begona fayl mikrofonni yoqmasin.
+- Qotishning isbotlangan sababi (1.5.2): `QClipboard` dan o'qish matnni so'ralgandagina beradigan (delayed rendering: Word, Excel, brauzer) va osilib qolgan dasturni cheksiz kutadi. Buferni faqat `desktop.clipboard_text`/`backup` orqali o'qi. Oyna qotganini Windows'da `IsHungAppWindow` bilan tekshir, `SendMessageTimeout` ko'rsatmaydi.
+- `crash.log` dagi `Windows fatal exception: code 0x8001010d` yiqilish emas: COM uni o'zi ushlaydi, faulthandler baribir yozadi.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
 
 ## Hali sinalmagan
