@@ -508,29 +508,31 @@ def hung_clipboard() -> None:
 def lite() -> None:
     """The light model without internet: a text into another program, the speed and the memory."""
     settings(wizard_done=True, check_updates=False, model="lite", load="first", ui_language="ru")
-    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
-    window().close()
-    target = Target()
-    target.click()
-    times = []
-    for _ in range(4):
-        before = target.text()
-        hotkey()
-        target.until(lambda: False, 0.7)
-        hotkey()
-        times.append(target.until(lambda before=before: len(target.text()) > len(before), 90))
-        target.until(lambda: False, 1.5)
-    check("the light model types", min(times) > 0, [round(t, 2) for t in times])
-    check("the text is right", "Internet o'zida" in target.text(), target.text()[:200])
-    process = engines()[0]
-    memory = process.memory_info()
-    own = memory.rss - mapped(process)
-    say(
-        f"MEASURE lite rss_mib={memory.rss / 2**20:.0f} private_mib={memory.private / 2**20:.0f} own_mib={own / 2**20:.0f}"
-    )
-    check("the weights stay in the mapped file", own < 500 * 2**20)
-    target.root.destroy()
-    stop_all()
+    for little in (True, False):  # Where memory is left the weights are rearranged in it: that is faster.
+        start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], **({"SPEECHPAD_LITTLE_MEMORY": "1"} if little else {}))
+        window().close()
+        target = Target()
+        target.click()
+        times = []
+        for _ in range(4):
+            before = target.text()
+            hotkey()
+            target.until(lambda: False, 0.7)
+            hotkey()
+            times.append(target.until(lambda before=before, target=target: len(target.text()) > len(before), 90))
+            target.until(lambda: False, 1.5)
+        check("the light model types", min(times) > 0, [round(t, 2) for t in times])
+        check("the text is right", "Internet o'zida" in target.text(), target.text()[:200])
+        process = engines()[0]
+        memory = process.memory_info()
+        rss, private, own = (round(n / 2**20) for n in (memory.rss, memory.private, memory.rss - mapped(process)))
+        say(f"MEASURE lite {little=} rss_mib={rss} private_mib={private} own_mib={own}")
+        check(
+            "the weights stay in the mapped file" if little else "the memory has a limit",
+            own < (500 if little else 1000),
+        )
+        target.root.destroy()
+        stop_all()
     log = (DATA / "speechpad.log").read_text("utf-8")
     check("the window never froze", "did not answer" not in log)
     settings(model="base", check_updates=True)
