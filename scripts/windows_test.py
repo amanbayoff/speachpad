@@ -237,6 +237,9 @@ def first_start() -> None:
     picture("wizard-end")
     click(wizard, "Готово")
     main = window()
+    saved = json.loads((DATA / "settings.json").read_text(encoding="utf-8"))
+    weak = psutil.virtual_memory().total < 4.5 * 2**30, psutil.cpu_count(logical=False) <= 2
+    check("the first settings suit this computer", saved["preview"] is not any(weak), f"{weak} {saved['preview']}")
     time.sleep(3)
     main.close()
     time.sleep(1)
@@ -615,6 +618,7 @@ def modes() -> None:
     target = Target()
     texts = lambda: len(list((DATA / "audio").glob("*.ogg")))  # noqa: E731
     kept = texts()  # Of the tests before.
+    settings(preview=True)  # A computer with two cores, like this one, starts without it.
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     main = window()
     time.sleep(1.5)
