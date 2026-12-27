@@ -1,115 +1,131 @@
-# SpeechPad
+<p align="center">
+  <img src="docs/icon.png" width="96" alt="SpeechPad">
+</p>
 
-Windows 11 uchun oflayn diktovka: tugmani bosasiz, gapirasiz, yana bosasiz — matn kursor turgan joyga yoziladi.
-Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan tashqariga chiqmaydi. Interfeys rus, o'zbek va qozoq tilida; quyida bo'limlar ruscha nomi bilan yozilgan.
+<h1 align="center">SpeechPad</h1>
 
-## O'rnatish
+<p align="center">
+  <b>Русский</b> · <a href="README.uz.md">O'zbekcha</a>
+</p>
 
-1. [Oxirgi versiya](https://github.com/amanbayoff/speachpad/releases/latest) sahifasidan bitta variantni yuklab oling va `.exe` ni oching. Administrator huquqi kerak emas.
+Офлайн-диктовка для Windows 11: нажали кнопку, заговорили, нажали ещё раз — текст появляется там, где стоит курсор.
+Основные языки: **узбекский, казахский, русский** (всего 21 язык). Голос не покидает ваш компьютер.
+Интерфейс есть на русском, узбекском (латиница и кириллица) и казахском языках.
 
-   | Fayl | Hajmi | Kimga |
+![Главное окно SpeechPad](docs/screenshots/home.png)
+
+## Установка
+
+1. Откройте [последний релиз](https://github.com/amanbayoff/speachpad/releases/latest) и скачайте один вариант. Запустите `.exe`. Права администратора не нужны.
+
+   | Файл | Размер | Для кого |
    |---|---|---|
-   | `SpeechPad-…-setup.exe` | ≈60 MB | internet bor: modelni dastur o'zi yuklaydi |
-   | `SpeechPad-…-offline-CPU.exe` | ≈0,9 GB | internetsiz kompyuterga, har qandayiga mos: model ichida |
-   | `SpeechPad-…-offline-NVIDIA.exe` **va** `SpeechPad-…-offline-NVIDIA.bin` | birga ≈2,8 GB | internetsiz, NVIDIA videokartali kompyuterga: ikkala fayl ham kerak |
+   | `SpeechPad-…-setup.exe` | ≈60 МБ | если есть интернет: модель программа загрузит сама |
+   | `SpeechPad-…-offline-CPU.exe` | ≈0,9 ГБ | для компьютера без интернета, подходит любому: модель уже внутри |
+   | `SpeechPad-…-offline-NVIDIA.exe` **и** `SpeechPad-…-offline-NVIDIA.bin` | вместе ≈2,8 ГБ | для компьютера без интернета с видеокартой NVIDIA: нужны оба файла |
 
-   Uchala variant bir xil yangilanadi, model joyida qoladi.
-2. Windows "SmartScreen" ogohlantirsa: **Подробнее → Выполнить в любом случае**. Dastur pullik sertifikat bilan imzolanmagan, shuning uchun bu oyna chiqadi.
-3. Oddiy variantda dastur birinchi ochilishda modelni (≈0,8 GB, NVIDIA modeli ≈3,1 GB) o'zi yuklaydi, bittasi yetarli. Internet faqat shu payt kerak. Yuklash uzilsa, qolgan joyidan davom etadi.
-4. Mikrofon va tugmani tanlang, sinab ko'ring.
+   Все три варианта обновляются одинаково, модель при обновлении остаётся на месте.
+2. Если Windows SmartScreen показывает предупреждение, нажмите **Подробнее → Выполнить в любом случае**. Программа не подписана платным сертификатом, поэтому это окно появляется.
+3. В обычном варианте при первом запуске программа сама загрузит модель: основная ≈0,8 ГБ (модель для NVIDIA ≈3,1 ГБ). Одной модели достаточно. Интернет нужен только в этот момент; если загрузка прервалась, она продолжится с того же места. Для слабого компьютера можно выбрать **лёгкую модель** (≈0,5 ГБ): она занимает меньше памяти, но распознаёт медленнее. Выбрать её можно при первом запуске или в **Настройки → Модели и память**.
+4. Выберите микрофон и кнопку записи и проверьте всё на практике.
 
-**NVIDIA oflayn variantini o'rnatish:**
+**Установка оффлайн-варианта с NVIDIA:**
 
-1. Ikkala faylni ham yuklab oling: `.exe` va `.bin`. Nomini o'zgartirmang.
-2. Ikkalasini bitta papkaga qo'ying. Internetsiz kompyuter uchun ikkalasini fleshkaga ko'chiring.
-3. `.exe` ni oching. `.bin` ni ochish shart emas, installer uni o'zi topadi va butunligini tekshiradi.
-4. O'rnatilgach, ikkala faylni o'chirsangiz bo'ladi.
+1. Скачайте оба файла: `.exe` и `.bin`. Имена не меняйте.
+2. Положите их в одну папку. Для компьютера без интернета перенесите оба файла на флешке.
+3. Запустите `.exe`. Открывать `.bin` не нужно: установщик сам найдёт его и проверит целостность.
+4. После установки оба файла можно удалить.
 
-**Talab:** 64-bitli Windows 10 (2004) yoki 11, 2 GB RAM (yengil model bilan; oddiy model uchun 4 GB va undan ko'p tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
+**Требования:** Windows 10 (версия 2004) или 11, 64-бит; 2 ГБ оперативной памяти (с лёгкой моделью; для обычной модели рекомендуется 4 ГБ и больше); 1,5 ГБ свободного места на диске. Видеокарта не нужна.
 
-## Ishlatish
+## Использование
 
-| Nima | Qanday |
+| Что нужно | Как |
 |---|---|
-| Yozishni boshlash va tugatish | `Ctrl+Alt+Space`. Tugma **Настройки → Горячие клавиши** bo'limida, usul (bosib-bosib yoki bosib turib gapirish) **Настройки → Диктовка** bo'limida o'zgaradi |
-| Tugmasiz boshlash | **Настройки → Слово пробуждения**: yoqing va «Hey Speechbot» deng (pastga qarang) |
-| Boshqa tilda yozish | **Горячие клавиши → Вторая клавиша записи**: masalan, asosiy tugma o'zbekcha, ikkinchisi ruscha |
-| Oxirgi matnni yana qo'yish | **Горячие клавиши → Повторная вставка** ga tugma tanlang |
-| Interfeys tili (rus, o'zbek lotin/kirill, qozoq) | **Настройки → Вид и запуск → Язык интерфейса** |
-| Har dasturga alohida sozlama | **Настройки → Профили программ**: til, matn turi, o'zbek yozuvi va qo'yish usuli (`Ctrl+V` yoki `Ctrl+Shift+V`) |
-| Gapirayotganda musiqani pasaytirish | **Настройки → Микрофон и звук → Приглушать звук компьютера** |
-| «Eee», «ну», «короче» ni olib tashlash | **Настройки → Языки и текст → Слова-паразиты**. Ro'yxatni o'zgartirsa bo'ladi |
-| Yozishni bekor qilish | yozish paytida `Esc`: matn hech qayerga yozilmaydi |
-| Gapirayotganda matnni ko'rish | yozish panelida kulrang qoralama chiqadi va o'zgarib turadi. Kursor turgan joyga faqat yakuniy matn yoziladi. **Настройки → Диктовка → Текст во время речи** da o'chiriladi |
-| Yangi qator, nuqta, vergul | gap ichida ayting: "yangi qator", "nuqta", "vergul" / «новая строка», «точка» / «жаңа жол», «нүкте» |
-| Oxirgi matnni o'chirish | alohida ayting: "o'chir" / «удали» / «өшір», yoki **Отменить последнее** |
-| O'zbek yozuvi | eski lotin, yangi lotin (ö ğ ş ç) yoki kirill — **Настройки → Языки и текст** |
-| Ism va atamalar | matndagi xato so'zni belgilab, **В словарь** ni bosing. Hammasi: **Настройки → Команды и словарь** |
-| Uzun matnni qisqa so'z bilan yozish | **Настройки → Команды и словарь → Фрагменты** da "manzil" so'ziga to'liq manzilingizni yozib qo'ying. Keyin faqat "manzil" deb ayting. Gap ichida aytilsa, oddiy so'z bo'lib qoladi. **Подставлять дату…** yoqilsa, matndagi `{{sana}}`, `{{vaqt}}` va `{{bufer}}` o'rniga sana, vaqt va nusxalangan matn yoziladi |
-| Lug'atni faylga saqlash va yuklash | **Команды и словарь → Личный словарь**: TXT (`qanday taniladi = qanday yoziladi`) yoki CSV |
-| Boshqa tilda qayta tanish | **История → Распознать заново** |
-| Tarixni saralash va saqlash | **История**: til va sana bo'yicha tanlang, **Сохранить…** TXT yoki CSV qiladi |
-| Tarixni tozalash | **История → Очистить историю** |
-| Windows bilan birga ochilishi | **Настройки → Вид и запуск** |
-| Audio yoki videodan matn | **Файлы** bo'limiga bir yoki bir nechta faylni tashlang. So'zni bossangiz, o'sha joydan eshitiladi. TXT (vaqti bilan ham), DOCX, Markdown, SRT yoki VTT qilib saqlang |
-| Xotirani bo'shatish | **Настройки → Модели и память → Освободить**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
+| Начать и закончить запись | `Ctrl+Alt+Space`. Клавишу меняют в **Настройки → Горячие клавиши**, способ записи (нажать и ещё раз нажать или удерживать) — в **Настройки → Диктовка** |
+| Начать без кнопки | **Настройки → Слово пробуждения**: включите и скажите «Hey Speechbot» (см. ниже) |
+| Писать на другом языке | **Горячие клавиши → Вторая клавиша записи**: например, основная клавиша для узбекского, вторая — для русского |
+| Вставить последний текст ещё раз | **Горячие клавиши → Повторная вставка**: назначьте клавишу |
+| Язык интерфейса (русский, узбекский латиница/кириллица, казахский) | **Настройки → Вид и запуск → Язык интерфейса** |
+| Отдельные настройки для каждой программы | **Настройки → Профили программ**: язык, тип текста, узбекская письменность и способ вставки (`Ctrl+V` или `Ctrl+Shift+V`) |
+| Приглушать музыку во время записи | **Настройки → Микрофон и звук → Приглушать звук компьютера** |
+| Убирать «eee», «ну», «короче» | **Настройки → Языки и текст → Слова-паразиты**. Список можно менять |
+| Отменить запись | `Esc` во время записи: текст никуда не вставляется |
+| Видеть текст во время речи | в окне записи появляется серый черновик, который меняется. В поле ввода попадает только итоговый текст. Выключается в **Настройки → Диктовка → Текст во время речи** |
+| Новая строка, точка, запятая | произнесите внутри фразы: «новая строка», «точка», «запятая» (узбекский: «yangi qator», «nuqta», «vergul»; казахский: «жаңа жол», «нүкте») |
+| Удалить последний текст | скажите отдельно «удали» (узбекский: «o'chir», казахский: «өшір») или нажмите **Отменить последнее** |
+| Узбекская письменность | старая латиница, новая латиница (ö ğ ş ç) или кириллица: **Настройки → Языки и текст** |
+| Имена и термины | выделите неверное слово в тексте и нажмите **В словарь…**. Все слова: **Настройки → Команды и словарь** |
+| Длинный текст по короткой фразе | **Настройки → Команды и словарь → Фрагменты**: к слову «manzil» запишите свой полный адрес. Потом достаточно сказать «manzil». Если фраза произнесена внутри предложения, она остаётся обычным словом. Если включено **Подставлять дату, время и буфер обмена**, вместо `{{sana}}`, `{{vaqt}}` и `{{bufer}}` вставятся дата, время и скопированный текст |
+| Сохранить и загрузить словарь | **Команды и словарь → Личный словарь**: TXT (`как распознаётся = как писать`) или CSV |
+| Распознать заново на другом языке | **История → Распознать заново** |
+| Фильтр и сохранение истории | **История**: фильтр по языку и дате, **Сохранить…** в TXT или CSV |
+| Очистить историю | **История → Очистить историю** |
+| Текст из аудио или видео | **Файлы**: перетащите один или несколько файлов. Нажав на слово, вы услышите запись с этого места. Сохраните в TXT (с временными метками), DOCX, Markdown, SRT или VTT |
+| Перевод между узбекскими алфавитами | **Конвертер**: перевод текста между узбекскими алфавитами |
+| Сколько надиктовано | **Статистика** |
+| Запуск вместе с Windows | **Настройки → Вид и запуск** |
+| Освободить память | **Настройки → Модели и память → Освободить**. Обычно память освобождается сама через 15 минут |
 
-Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
+Закрыв окно, вы спрячете программу в трей, у часов. Полностью закрыть: значок в трее → **Выход**.
 
-15 daqiqa ishlatilmasa, SpeechPad xotiradan butunlay chiqadi. Belgi va tugmalarni kichkina `speechpad-tray.exe` (≈8 MB xotira, CPU 0 %) ushlab turadi. Tugmani odatdagidek bosib gapiravering: mikrofon darhol yoqiladi, SpeechPad shu paytda ochiladi. Vaqtini **Настройки → Модели и память → Выгружать модель без работы** da o'zgartirasiz: «Никогда» bo'lsa, dastur yopilmaydi. Uyg'otish so'zi yoqilganda ham yopilmaydi.
+![Настройки диктовки](docs/screenshots/dictation.png)
 
-### Uyg'otish so'zi (ixtiyoriy)
+![Команды и словарь](docs/screenshots/commands.png)
 
-Odatda o'chiq. **Настройки → Слово пробуждения** da yoqiladi va modelini (≈17 MB, ingliz tili) bir marta yuklaysiz. Keyin mikrofon doim tinglaydi, lekin hammasi kompyuterning o'zida: internetga hech narsa yuborilmaydi.
+### Слово пробуждения (необязательно)
 
-- So'z inglizcha bo'lishi kerak: «Hey Speechbot» (odatdagi), «Hey Computer» yoki o'zingizniki. Signaldan keyin gapiring, jim bo'lsangiz yozuv o'zi to'xtaydi.
-- Uyg'otgandan keyin: diktovka, faqat ovozli buyruq yoki oynani ochish.
-- Yonidagi video yoki odam shu so'zni aytsa ham dastur ishga tushadi.
-- Oflayn installerlarda ham bu model yo'q: uni internet bor paytda yuklash kerak.
+По умолчанию выключено. Включается в **Настройки → Слово пробуждения**, модель (≈17 МБ, английский язык) загружается один раз. После этого микрофон слушает постоянно, но всё происходит на вашем компьютере: в интернет ничего не отправляется.
 
-### Videokarta (ixtiyoriy)
+- Слово должно быть английским: «Hey Speechbot» (по умолчанию), «Hey Computer» или своё. После сигнала говорите; если замолчите, запись остановится сама.
+- После пробуждения: диктовка, только голосовая команда или открытие окна.
+- Этот же голос или человек рядом тоже может его произнести, и программа сработает.
+- В оффлайн-установщиках этой модели нет: её нужно загрузить, пока есть интернет.
 
-NVIDIA kartasi bo'lsa, birinchi ochilishda yoki **Настройки → Модели и память** bo'limida uning modelini (≈3,1 GB) yuklash mumkin. Protsessor modeli shart emas, bittasi yetarli. Ikkalasi ham bo'lsa, videokarta xato berganda dastur o'zi protsessorga o'tadi. O'lchovda ikki modelning aniqligi bir xil chiqdi.
+### Видеокарта (необязательно)
 
-### SI tuzatishi (ixtiyoriy)
+Если есть видеокарта NVIDIA, её модель (≈3,1 ГБ) можно загрузить при первом запуске или в **Настройки → Модели и память**. Модель для процессора не обязательна: одной достаточно. Если есть обе, при ошибке видеокарты программа сама переходит на процессор. В замере точность обеих моделей оказалась одинаковой.
 
-**Настройки → Исправление ИИ** odatda o'chiq, usiz dastur hech qayerga matn yubormaydi. Yoqilsa, har bir diktovka matni siz tanlagan xizmatga boradi va xatolari tuzatilib qaytadi: kompyuteringizdagi [Ollama](https://ollama.com) (bepul, matn kompyuterda qoladi) yoki o'z API kalitingiz bilan internetdagi OpenAI'ga mos xizmat (pullik, matningizni ko'radi). Kalit Windows'ning hisob ma'lumotlari menejerida saqlanadi. Xizmat javob bermasa, oddiy matn qo'yiladi.
+### ИИ-исправление (необязательно)
 
-### Yangilanish
+**Настройки → Исправление ИИ** по умолчанию выключено: без него программа никуда не отправляет текст. Если включить, каждый текст диктовки уходит выбранному сервису и возвращается исправленным. Это [Ollama](https://ollama.com) на вашем компьютере (бесплатно, текст остаётся у вас) или сервис, совместимый с OpenAI, с вашим API-ключом в интернете (платно, сервис видит текст). Ключ хранится в диспетчере учётных данных Windows. Если сервис не отвечает, вставляется обычный текст.
 
-Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О программе** bo'limida o'chiriladi) va faqat o'zgargan fayllarni yuklaydi. Model qayta yuklanmaydi. Keyin nima yangilangani haqida oyna chiqadi.
+### Обновление
 
-## Bilib qo'ying
+Программа раз в день проверяет новую версию (проверку можно выключить в **Настройки → О программе**) и загружает только изменившиеся файлы. Модель заново не загружается. После обновления появляется окно «Что нового».
 
-- Til tanlovi model uchun ko'rsatma, qat'iy filtr emas: belgilanmagan tilda gapirsangiz ham, u matn yozishi mumkin.
-- Administrator nomidan ochilgan dasturlarga Windows matn qo'yishga ruxsat bermaydi. Matnni SpeechPad oynasidan nusxalang.
-- **Отменить последнее** oxirgi matn uzunligicha Backspace bosadi. Diktovkadan keyin o'zingiz yozgan bo'lsangiz, o'sha harflar o'chadi.
-- Fragmentlar matni `%LOCALAPPDATA%\SpeechPad\settings.json` faylida shifrlanmagan holda turadi va **Экспорт** qilingan sozlamalar fayliga ham kiradi. Parol yozmang.
-- Ovoz va matn tarixi `%LOCALAPPDATA%\SpeechPad` papkasida shifrlanmagan holda 30 kun saqlanadi. Muddat **Настройки → Хранение данных** bo'limida o'zgaradi.
+## Важно знать
 
-## O'lchovlar
+- Выбор языка — это подсказка для модели, а не жёсткий фильтр: модель может написать текст, даже если язык не выбран.
+- Windows не разрешает вставлять текст в программы, запущенные от имени администратора. Скопируйте текст из окна SpeechPad.
+- **Отменить последнее** нажимает Backspace столько раз, сколько символов в последнем тексте. Если после диктовки вы что-то дописали сами, эти символы тоже сотрутся.
+- Фрагменты хранятся в `%LOCALAPPDATA%\SpeechPad\settings.json` без шифрования и попадают в файл настроек, сохранённый через **Экспорт**. Пароли в фрагменты не записывайте.
+- Голос и история текста хранятся в папке `%LOCALAPPDATA%\SpeechPad` без шифрования 30 дней. Срок меняется в **Настройки → Хранение данных**.
+- Если программа зависнет или аварийно закроется, причина записывается в файл `crash.log` на вашем компьютере. В интернет он не отправляется.
+- Что именно проверено и что нет, написано в [`packaging/tested.md`](packaging/tested.md).
 
-| | Natija |
+## Замеры
+
+| | Результат |
 |---|---|
-| Xato so'zlar (FLEURS, har tilda 12 ta raqamsiz namuna) | uz 6,4 %, kk 1,4 %, ru 1,5 % |
-| Tezlik, 4 yadroli server CPU | 10 s nutq ≈ 0,35 s |
-| Modelni xotiraga yuklash | ≈ 2,6 s |
-| Windows'da birinchi diktovka, model yuklanishi bilan birga | 2,7–5 s |
-| Windows'da keyingi diktovkalar (≈6 s nutq) | 0,3–1,3 s |
-| Windows'da xotira | dastur 141 MB, model yuklanganda yana ≈ 910 MB |
-| Gapirayotgandagi matn, 4 yadroli server CPU | har yangilanish ≈ 0,4 s (ko'pi bilan 0,6 s), yozish paytida CPU ≈ 27 % (bir yadroning 107 % i) |
-| Yakuniy matn, tugatish yangilanish paytiga to'g'ri kelsa | 10 s nutqda 0,5 s o'rniga 1,1 s |
-| Trayda bo'sh turganda CPU | 0 % |
-| Windows'da `speechpad-tray.exe` yolg'iz qolganda | 7,8 MB xotira (o'ziniki 1,5 MB), CPU 0 % |
-| Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
-| Yengil model, xato so'zlar (FLEURS, har tilda 14 ta namuna; qavsda oddiy model) | uz 6,0 % (7,0), kk 3,7 % (3,3), ru 1,5 % (1,9) |
-| Oddiy model, vaznlar fayldan o'qilganda (Linux) | o'z xotirasi ≈ 220 MB (avval ≈ 1160 MB), 12 s nutq 0,41 s (avval 0,31 s) |
-| 6,6 s nutq, Windows Server 2025, 4 yadro | oddiy model 0,3–0,9 s, yengil model 2,9–4,9 s |
-| Yengil model, 24 s nutqdan keyin (Linux) | o'z xotirasi ≈ 270 MB, qolgani diskdagi faylning bo'shatsa bo'ladigan nusxasi |
+| Ошибки в словах (FLEURS, по 12 фраз без цифр на язык) | uz 6,4 %, kk 1,4 %, ru 1,5 % |
+| Скорость, сервер с 4 ядрами CPU | 10 с речи ≈ 0,35 с |
+| Загрузка модели в память | ≈ 2,6 с |
+| Windows, первая диктовка вместе с загрузкой модели | 2,7–5 с |
+| Windows, следующие диктовки (≈6 с речи) | 0,3–1,3 с |
+| Windows, память | программа 141 МБ, при загруженной модели ещё ≈ 910 МБ |
+| Текст во время речи, сервер с 4 ядрами CPU | каждое обновление ≈ 0,4 с (не более 0,6 с), CPU во время записи ≈ 27 % (107 % одного ядра) |
+| Итоговый текст, если завершение совпало с обновлением | для 10 с речи 1,1 с вместо 0,5 с |
+| CPU в трее без работы | 0 % |
+| Память модели после 24 с речи | до настройки 1367 МБ, после ≈ 1110 МБ |
+| Лёгкая модель, ошибки в словах (FLEURS, по 14 фраз на язык; в скобках обычная модель) | uz 6,0 % (7,0), kk 3,7 % (3,3), ru 1,5 % (1,9) |
+| Обычная модель, веса читаются из файла (Linux) | собственная память ≈ 220 МБ (раньше ≈ 1160 МБ), 12 с речи 0,41 с (раньше 0,31 с) |
+| 6,6 с речи, Windows Server 2025, 4 ядра | обычная модель 0,3–0,9 с, лёгкая модель 2,9–4,9 с |
+| Лёгкая модель после 24 с речи (Linux) | собственная память ≈ 270 МБ, остальное — копия файла на диске, которую можно освободить |
 
-Namunalar kam, shuning uchun foizlar taxminiy. GPU tezligi va VRAM o'lchanmagan.
+Образцов мало, поэтому проценты приблизительные. Скорость и память на видеокарте NVIDIA не измерялись.
 
-## Dasturchilar uchun
+## Для разработчиков
 
 ```
 pip install -r <(python scripts/requirements.py) pytest ruff
@@ -118,8 +134,6 @@ python -m speechpad
 pytest
 ```
 
-`tray/` papkasi — fon dasturi (Rust): `cd tray && cargo test && cargo build --release`.
+Сборка идёт в GitHub Actions (`.github/workflows/build.yml`), установленная программа проверяется на настоящей Windows. Новая версия: обновите `speechpad/__init__.py`, `pyproject.toml` и `speechpad/changelog.json` и отправьте commit, который начинается с `Release v1.2.3`. Если все проверки прошли, релиз и тег создаются автоматически.
 
-Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml`, `tray/Cargo.toml` va `speechpad/changelog.json`ni yangilang va `Release v1.2.3` deb boshlanadigan commit yuboring: hamma sinov o'tsa, reliz va teg o'zi chiqadi.
-
-Foydalanilgan: [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) (MIT), uning [ONNX versiyasi](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx) (MIT), onnx-asr (MIT), Silero VAD (MIT), ONNX Runtime (MIT), Qt/PySide6 (LGPL), FFmpeg/PyAV (LGPL/BSD). Sinov audiolari: Google FLEURS (CC BY 4.0).
+Использованы: [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) (MIT), его [ONNX-версия](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx) (MIT), onnx-asr (MIT), Silero VAD (MIT), ONNX Runtime (MIT), Qt/PySide6 (LGPL), FFmpeg/PyAV (LGPL/BSD). Тестовые аудио: Google FLEURS (CC BY 4.0).
