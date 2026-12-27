@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -371,13 +372,82 @@ def dictation() -> None:
     stop_all()
 
 
+# Like Word, Excel and browsers, it promises the text and gives it only when somebody asks: then it hangs.
 HUNG = """
-import time, tkinter
-root = tkinter.Tk(); root.withdraw()
-root.clipboard_clear(); root.clipboard_append("held by a frozen program"); root.update()
+import ctypes, time
+from ctypes import wintypes
+user = ctypes.windll.user32
+user.CreateWindowExW.restype = wintypes.HWND
+user.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+window = wintypes.HWND(user.CreateWindowExW(0, "STATIC", "frozen", 0, 0, 0, 0, 0, None, None, None, None))
+assert user.OpenClipboard(window) and user.EmptyClipboard()
+user.SetClipboardData(13, None)
+user.CloseClipboard()
 print("ready", flush=True)
 time.sleep(45)
 """
+
+
+def answers(name: str = EXE.name, limit: int = 1000) -> bool:
+    """Whether every window of the program reacts, as Windows itself checks it."""
+    user, result, alive = ctypes.windll.user32, ctypes.c_size_t(), True
+    ours = {p.pid for p in psutil.process_iter() if p.name() == name}
+    for item in Desktop(backend="win32").windows(visible_only=False):
+        if item.process_id() in ours:
+            handle = ctypes.c_void_p(item.handle)
+            alive &= bool(user.SendMessageTimeoutW(handle, 0, 0, 0, 2, limit, ctypes.byref(result)))
+    return alive
+
+
+def soak() -> None:
+    """Many dictations in a row with different things in the clipboard: nothing may freeze, grow or end."""
+    import win32clipboard
+
+    count = int(os.environ.get("SOAK", "60"))
+    settings(wizard_done=True, check_updates=False, model="base", load="start", ui_language="ru", profiles=[])
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    main = window()
+    wait(engines, 20)
+    time.sleep(6)
+    target = Target()
+    program = engines()[0].parent()
+    user, begin, frozen, missed = ctypes.windll.user32, None, 0, 0
+
+    def state() -> dict:
+        handle = ctypes.windll.kernel32.OpenProcess(0x400, False, program.pid)
+        gui = [user.GetGuiResources(ctypes.c_void_p(handle), kind) for kind in (0, 1)]
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        private = [round(p.memory_info().private / 2**20) for p in (program, *engines())]
+        return {"private_mib": private, "handles": program.num_handles(), "threads": program.num_threads(), "gui": gui}
+
+    for number in range(count):
+        if number == 5:
+            begin = state()
+        win32clipboard.OpenClipboard()
+        win32clipboard.EmptyClipboard()
+        if number % 3 == 0:
+            win32clipboard.SetClipboardText("text " * 20_000)
+        elif number % 3 == 1:  # A picture of the whole screen.
+            head = struct.pack("<IiiHHIIiiII", 40, 1920, 1080, 1, 32, 0, 0, 0, 0, 0, 0)
+            win32clipboard.SetClipboardData(8, head + bytes(1920 * 1080 * 4))
+        win32clipboard.CloseClipboard()
+        if number % 10 == 9:
+            main.close()
+        elif number % 10 == 0 and number:
+            subprocess.Popen([str(EXE)])
+        target.click()
+        before = target.text()
+        hotkey()
+        target.until(lambda: False, 0.4)
+        hotkey()
+        missed += target.until(lambda before=before: len(target.text()) > len(before), 20) <= 0
+        frozen += not answers()
+        target.until(lambda: False, 1)
+    say(f"MEASURE soak dictations={count} frozen={frozen} missed={missed} begin={begin} end={state()}")
+    check("the program is alive after many dictations", program.is_running() and not frozen and not missed)
+    target.root.destroy()
+    stop_all()
+    settings(load="first")
 
 
 def hung_clipboard() -> None:
@@ -396,7 +466,15 @@ def hung_clipboard() -> None:
     hotkey()
     target.until(lambda: False, 0.7)
     hotkey()
-    took = target.until(target.text, 70)
+    began, silent = time.monotonic(), 0.0
+    took = -1.0
+    while time.monotonic() - began < 20:
+        asked = time.monotonic()
+        silent += 0 if answers() else time.monotonic() - asked
+        took = max(took, time.monotonic() - began) if took < 0 and target.text() else took
+        target.until(lambda: False, 0.1)
+    say(f"MEASURE hung_window_silent_s={silent:.1f}")
+    check("the window answers all the time", silent < 2, f"{silent:.1f} s")
     say(f"MEASURE hung_clipboard_s={took:.1f}")
     check("a frozen program does not freeze ours", 0 < took < 15, f"{took:.1f} s: {target.text()[:100]!r}")
     other.kill()
@@ -830,6 +908,7 @@ say(
     "dictation": dictation,
     "lite": lite,
     "hung-clipboard": hung_clipboard,
+    "soak": soak,
     "window": frame,
     "modes": modes,
     "features": features,
