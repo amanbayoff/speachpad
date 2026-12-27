@@ -24,7 +24,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 - Sinalmagan narsani "ishlaydi" dema. Nima sinalgan va nima sinalmaganini ajratib yoz.
 - Xato chiqsa: oxirgi ishlagan commit bilan solishtir, sababini aniqla, keyin tuzat. 3 urinishda tuzalmasa, to'xtab ayt. Tarixni o'chirma, kerak bo'lsa `git revert`.
 - Model, katta fayllar, token, parol va foydalanuvchining ovoz yozuvlari git'ga qo'shilmaydi. Repo ochiq: shaxsiy ma'lumot yozma.
-- Dastur interfeysi rus, o'zbek va qozoq tilida, changelog ruscha, kod va izohlar inglizcha, README o'zbekcha.
+- Dastur interfeysi rus, o'zbek va qozoq tilida, changelog ruscha, kod va izohlar inglizcha. README asosiy ruscha (`README.md`), o'zbekcha nusxasi `README.uz.md`: ikkalasi bir xil bo'lsin, skrinshotlar `docs/screenshots/` da.
 - Optimizatsiya muhim: bo'sh turganda CPU 0 %, ortiqcha kutubxona yo'q. PyTorch qo'shilmaydi.
 - Uchta installer bor: `-setup` (modelsiz, uni dastur o'zi yuklaydi), `-offline-CPU` va `-offline-NVIDIA` (model ichida, internetsiz kompyuterlar uchun). Hammasi bitta `packaging/setup.iss` dan yig'iladi, dastur bir xil. Yangilanish hammasida delta bo'lib qoladi va modelga tegmaydi.
 
