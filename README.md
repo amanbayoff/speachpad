@@ -101,6 +101,7 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О 
 | Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
 | Yengil model, xato so'zlar (FLEURS, har tilda 14 ta namuna; qavsda oddiy model) | uz 6,0 % (7,0), kk 3,7 % (3,3), ru 1,5 % (1,9) |
 | Oddiy model, vaznlar fayldan o'qilganda (Linux) | o'z xotirasi ≈ 220 MB (avval ≈ 1160 MB), 12 s nutq 0,41 s (avval 0,31 s) |
+| 6,6 s nutq, Windows Server 2025, 4 yadro | oddiy model 0,3–0,9 s, yengil model 2,9–4,9 s |
 | Yengil model, 24 s nutqdan keyin (Linux) | o'z xotirasi ≈ 270 MB, qolgani diskdagi faylning bo'shatsa bo'ladigan nusxasi |
 
 Namunalar kam, shuning uchun foizlar taxminiy. GPU tezligi va VRAM o'lchanmagan.
