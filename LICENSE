@@ -1,0 +1,18 @@
+Proprietary License. All rights reserved.
+
+Copyright (c) 2026 amanbayoff
+
+This software and its source code (the "Software") are the property of the copyright holder.
+
+Permission is granted to view the source code and to install and use the Software
+on your own computer for personal, non-commercial dictation.
+
+Without prior written permission from the copyright holder, you may not:
+- copy, reproduce, modify, merge, publish, distribute, sublicense or sell the Software or any part of it;
+- create derivative works based on the Software;
+- use the Software or its code in another project, product or service.
+
+The Software is provided "as is", without warranty of any kind.
+
+Third-party components (speech models, ONNX Runtime, Qt/PySide6, FFmpeg, onnx-asr,
+Silero VAD and others) are distributed under their own licenses, listed in README.md.
