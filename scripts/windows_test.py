@@ -369,6 +369,68 @@ def dictation() -> None:
     stop_all()
 
 
+HUNG = """
+import time, tkinter
+root = tkinter.Tk(); root.withdraw()
+root.clipboard_clear(); root.clipboard_append("held by a frozen program"); root.update()
+print("ready", flush=True)
+time.sleep(45)
+"""
+
+
+def hung_clipboard() -> None:
+    """Another program owns the clipboard and does not answer: the text must come and the window must stay alive."""
+    settings(wizard_done=True, check_updates=False, model="base", load="start", ui_language="ru")
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+    wait(engines, 20)
+    time.sleep(6)
+    target = Target()
+    target.click()
+    other = subprocess.Popen([sys.executable, "-c", HUNG], stdout=subprocess.PIPE, text=True)
+    other.stdout.readline()
+    time.sleep(6)  # Windows calls a program hung after five seconds.
+    target.click()
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    took = target.until(lambda: "Internet" in target.text(), 70)
+    say(f"MEASURE hung_clipboard_s={took:.1f}")
+    check("a frozen program does not freeze ours", 0 < took < 15, f"{took:.1f} s: {target.text()[:100]!r}")
+    other.kill()
+    target.root.destroy()
+    stop_all()
+    settings(check_updates=True, load="first")
+
+
+def lite() -> None:
+    """The light model without internet: a text into another program, the speed and the memory."""
+    settings(wizard_done=True, check_updates=False, model="lite", load="first", ui_language="ru")
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+    target = Target()
+    target.click()
+    times = []
+    for _ in range(4):
+        before = target.text()
+        hotkey()
+        target.until(lambda: False, 0.7)
+        hotkey()
+        times.append(target.until(lambda before=before: len(target.text()) > len(before), 90))
+        target.until(lambda: False, 1.5)
+    check("the light model types", min(times) > 0, [round(t, 2) for t in times])
+    check("the text is right", "Internet o'zida" in target.text(), target.text()[:200])
+    process = engines()[0]
+    memory = process.memory_info()
+    say(f"MEASURE lite rss_mib={memory.rss / 2**20:.0f} private_mib={memory.private / 2**20:.0f}")
+    check("the weights stay in the mapped file", memory.private < 600 * 2**20)
+    target.root.destroy()
+    stop_all()
+    log = (DATA / "speechpad.log").read_text("utf-8")
+    check("the window never froze", "did not answer" not in log)
+    settings(model="base", check_updates=True)
+
+
 def frame() -> None:
     """Our own title bar must behave like the one of Windows."""
     from ctypes import wintypes
@@ -756,6 +818,8 @@ say(
     "first-start": first_start,
     "offline-start": offline_start,
     "dictation": dictation,
+    "lite": lite,
+    "hung-clipboard": hung_clipboard,
     "window": frame,
     "modes": modes,
     "features": features,

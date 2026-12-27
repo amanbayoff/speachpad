@@ -216,3 +216,9 @@ class Dialog(Framed, QDialog):
         self.body.setContentsMargins(24, 8, 24, 24)
         self.body.setSpacing(12)
         outer.addLayout(self.body, 1)
+
+    def exec(self) -> int:
+        """Show it and wait. Its parent would keep it until the end of the program, so it is deleted soon after."""
+        result = super().exec()
+        self.deleteLater()
+        return result

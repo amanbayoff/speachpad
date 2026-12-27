@@ -30,8 +30,8 @@ class Word:
     end: float
 
 
-def cpu_options(threads: int) -> ort.SessionOptions:
-    """Session options tuned for a desktop app."""
+def cpu_options(threads: int, small: bool = False) -> ort.SessionOptions:
+    """Session options tuned for a desktop app; `small` saves memory on every computer."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
@@ -40,7 +40,8 @@ def cpu_options(threads: int) -> ort.SessionOptions:
     options.add_session_config_entry("session.force_spinning_stop", "1")
     # The arena keeps the largest buffer it ever needed; without it memory falls back after long audio.
     options.enable_cpu_mem_arena = False
-    if psutil.virtual_memory().total < SMALL_RAM:
+    # Weights that are not rearranged stay in the mapped file of the light model, outside of our own memory.
+    if small or psutil.virtual_memory().total < SMALL_RAM:
         options.add_session_config_entry("session.disable_prepacking", "1")
     return options
 
@@ -70,13 +71,14 @@ class _Head(GigaamMultilingualV2Rnnt):
 class Recognizer:
     """Loads the model on one device and turns 16 kHz mono audio into words."""
 
-    def __init__(self, folder: str | Path, device: str = "cpu", threads: int = 4):
+    def __init__(self, folder: str | Path, device: str = "cpu", threads: int = 4, light: bool = False):
         """Load the model.
 
         Args:
             folder: Directory with the ONNX files.
             device: `cpu` (int8 encoder) or `gpu` (FP16 encoder on CUDA).
             threads: CPU threads for the encoder.
+            light: Use the 4-bit encoder on the CPU: half the size, a third of the memory, slower.
 
         """
         folder = Path(folder)
@@ -86,9 +88,8 @@ class Recognizer:
         if device == "gpu":
             encoder = self._gpu_encoder(folder)
         else:
-            encoder = ort.InferenceSession(
-                folder / f"{PREFIX}_encoder.int8.onnx", cpu_options(threads), ["CPUExecutionProvider"]
-            )
+            name = f"{PREFIX}_encoder.{'int4' if light else 'int8'}.onnx"
+            encoder = ort.InferenceSession(folder / name, cpu_options(threads, light), ["CPUExecutionProvider"])
         self._new_head = lambda e2e: _Head(folder, config, encoder, e2e)
         self._heads: dict[bool, _Head] = {}  # Most people use only one of the two.
         self.load_seconds = time.perf_counter() - started

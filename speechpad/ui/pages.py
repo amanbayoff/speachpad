@@ -1,6 +1,5 @@
 """Pages for everyday work: home, history, converter, statistics."""
 
-import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -21,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from speechpad import audio, export
+from speechpad import export
 from speechpad.i18n import tr
 from speechpad.languages import LANGUAGES
 from speechpad.text import translit
@@ -29,8 +28,6 @@ from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button
 from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, paint, row, write
-
-log = logging.getLogger(__name__)
 
 STATUS = {
     "ready": ("Готов к записи", "green"),
@@ -218,7 +215,7 @@ class HistoryPage(Page):
 
     def hidden(self) -> None:
         """Stop the sound and free the widgets."""
-        audio.stop_playing()
+        self.app.player.pause()
         self._clear()
 
     def _clear(self) -> None:
@@ -279,7 +276,7 @@ class HistoryPage(Page):
             self.list.addWidget(label(tr("Записей нет"), "muted"))
         self.more.setVisible(len(rows) == self.limit)
         self.save.setEnabled(bool(rows))
-        self.clear.setEnabled(bool(rows) or any(self.app.history.size()))
+        self.clear.setEnabled(bool(rows) or not self.app.history.empty())
 
     def _card(self, entry) -> Card:
         card = Card()
@@ -320,17 +317,20 @@ class HistoryPage(Page):
         menu.popup(place.mapToGlobal(place.rect().bottomLeft()))
 
     def _play(self, path: Path) -> None:
-        try:
-            audio.play(path)
-        except Exception:
-            log.exception("Playback failed")
-            self.app.notice.emit(tr("Не удалось воспроизвести запись"), "error")
+        app, name = self.app, str(path)
+        app.player.play(name)
+
+        def check() -> None:
+            if app.player.failed and app.player.path == name:
+                app.notice.emit(tr("Не удалось воспроизвести запись"), "error")
+
+        QTimer.singleShot(1000, check)
 
     def _delete(self, row_id: int) -> None:
         if confirm(
             self, tr("Удалить запись?"), tr("Текст и аудио будут удалены без возможности вернуть их."), tr("Удалить")
         ):
-            audio.stop_playing()
+            self.app.player.stop()  # It holds the file open.
             self.app.history.delete(row_id)
             self.reload()
 

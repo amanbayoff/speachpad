@@ -222,7 +222,7 @@ def test_the_program_waits_for_a_recording_that_is_being_written(qt):  # noqa: F
         engine._jobs = {1: ("dictate", 1, b"", "uz", True, "a.ogg"), 2: ("dictate", 2, b"", "uz", True, None)}
         for message in messages:
             engine._on_message(engine._generation, message)
-        engine.unload()
+        engine.unload(wait=True)
         return waited.pop()
 
     assert end(("result", 1, "salom", 1.0, 0.1)) == client.SAVE_SECONDS

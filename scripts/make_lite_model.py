@@ -2,17 +2,19 @@
 
     python scripts/make_lite_model.py multilingual_v2_rnnt_encoder.fp16.onnx multilingual_v2_rnnt_encoder.int4.onnx
 
-Needs `onnx` and `numpy`. The result is the same for the same input, so its checksum in `packs.py` can be verified.
+The weights go into a second file (`.data`): Windows maps it into memory and may drop its pages at any time, which is what
+makes the model work on a computer with 2 GB. Needs `onnx` and `numpy`. The result is the same for the same input, so its checksum in `packs.py` can be verified.
 """
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-BLOCK = 32
+BLOCK = 32  # Larger blocks save 70 MB and make more mistakes.
 SHRINK = np.linspace(1.0, 0.76, 9, dtype=np.float32)  # Clipping the largest value a little often loses less.
 
 
@@ -80,7 +82,9 @@ def convert(source: str, target: str) -> None:
                 attribute.t.CopyFrom(numpy_helper.from_array(value, attribute.t.name))
     del graph.value_info[:]  # They still speak of FP16.
     model.opset_import.append(helper.make_opsetid("com.microsoft", 1))
-    onnx.save(model, target)
+    data = Path(target).with_suffix(".data")
+    data.unlink(missing_ok=True)  # `onnx` would append to it.
+    onnx.save(model, target, save_as_external_data=True, location=data.name, size_threshold=100_000)
     print(f"{len(chosen)} matrices, {len(kept)} other tensors")
 
 

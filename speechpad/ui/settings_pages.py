@@ -395,7 +395,7 @@ class PackRow(QWidget):
             self.app.notice.emit(tr("Сейчас идёт распознавание"), "info")
             return
         else:
-            self.app.engine.unload()
+            self.app.engine.unload(wait=True)  # It holds the files open.
         try:
             packs.remove(self.pack)
         except OSError:
@@ -424,7 +424,18 @@ class PackRow(QWidget):
 
 def model_rows(app) -> list[PackRow]:
     """The model for the processor, and the one for the video card where it can work."""
-    rows = [PackRow(app, packs.BASE, tr("Работает на любом компьютере."))]
+    best = packs.recommended()
+    rows = []
+    for pack, hint in (
+        (packs.BASE, tr("Точная и быстрая. Для компьютеров с памятью от 6 ГБ.")),
+        (
+            packs.LITE,
+            tr("Для слабых компьютеров с памятью от 2 ГБ: нужно гораздо меньше памяти, но работает медленнее."),
+        ),
+    ):
+        rows.append(
+            PackRow(app, pack, hint + (" " + tr("Рекомендуется для этого компьютера.") if pack is best else ""))
+        )
     if packs.supported_gpu() or packs.installed(packs.GPU):
         rows.append(PackRow(app, packs.GPU, tr("Для видеокарт с памятью от 4 ГБ: быстрее, точность та же.")))
     return rows
@@ -451,6 +462,9 @@ class ModelsPage(SettingsPage):
         self.packs = model_rows(app)
         card.add(label(tr("Достаточно одной модели. После загрузки интернет не требуется."), "muted", wrap=True))
         card.add(*self.packs)
+        models = [(packs.BASE.key, tr("Обычная")), (packs.LITE.key, tr("Лёгкая"))]
+        hint = tr("Если выбранная модель не загружена, работает другая")
+        self.choice(card, "model", tr("Модель для процессора"), models, hint)
         devices = [("auto", tr("Авто")), ("cpu", tr("Процессор")), ("gpu", tr("Видеокарта"))]
         hint = tr("Авто: видеокарта, если её модель загружена и она свободна, иначе процессор")
         self.choice(card, "device", tr("Устройство распознавания"), devices, hint)

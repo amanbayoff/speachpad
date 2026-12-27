@@ -80,6 +80,38 @@ BASE = Pack(
 )
 
 
+# The same model with weights in 4 bits, made by scripts/make_lite_model.py. The weights are a file of their own that
+# Windows maps into memory, so they can leave it at any time.
+LITE = Pack(
+    "lite",
+    "1",
+    "Лёгкая модель для процессора",
+    (
+        *_SHARED,
+        Item(
+            f"{_M}_encoder.int4.onnx",
+            9718280,
+            "69c8f82deeb811e175bcdda9ca6a9ab4d2c2b31b3e8793bbad569f1a259b8b03",
+            (f"{_GH}{_M}_encoder.int4.onnx",),
+        ),
+        Item(
+            f"{_M}_encoder.int4.data",
+            504254464,
+            "6ab220afacfc86818d84db8b36f607d89b7de12a045901ed8e916dc890ce0c3a",
+            (f"{_GH}{_M}_encoder.int4.data",),
+        ),
+    ),
+)
+LOW_MEMORY = 6 * 2**30  # Below this the light model is recommended.
+
+
+def recommended() -> Pack:
+    """The model for the processor that suits the memory of this computer."""
+    import psutil
+
+    return LITE if psutil.virtual_memory().total < LOW_MEMORY else BASE
+
+
 def _wheel(name: str, size: int, checksum: str, folder: str, *files: str) -> Item:
     path, wheel = name.rsplit("/", 1)
     return Item(wheel, size, checksum, (f"{_PYPI}{path}/{wheel}",), tuple(f"{folder}/{f}" for f in files))
@@ -177,7 +209,7 @@ WAKE = Pack(
     ),
     folder="wake",
 )
-PACKS = {p.key: p for p in (BASE, GPU, WAKE)}
+PACKS = {p.key: p for p in (BASE, LITE, GPU, WAKE)}
 
 
 def _unpacked_folder(pack: Pack) -> Path:

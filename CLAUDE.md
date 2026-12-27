@@ -47,6 +47,8 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 - `speechpad/i18n.py`, `translations.json`: interfeys tillari. Koddagi ruscha matn tarjima kaliti: `tr("… {name}", name=…)`, f-string yozilmaydi. Yangi matnga o'zbek lotin va qozoqcha tarjima qo'sh (kirill o'zi hosil bo'ladi). Yetishmaganini `scripts/interface_texts.py` ko'rsatadi.
 - `files.py`: fayllar navbati, `player.py`: ijro, `export.py`: formatlar, `ai.py`: ixtiyoriy SI tuzatishi (odatda o'chiq).
 - `speechpad/ui/`: oynalar (`window.py`, `pages.py`, `files_page.py`, `settings_pages.py`, `list_pages.py` (ro'yxatli sozlamalar), `dialogs.py`, `widgets.py`, `theme.py`). `frame.py`: o'z title bar'imiz (Windows ramkasi ostida qoladi).
+- `watch.py`: oyna qotsa yoki kutubxona yiqilsa, joyini `crash.log` ga yozadi. Oyna oqimida boshqa dastur, drayver yoki diskni cheksiz kutadigan ish qilma.
+- Yengil model (`packs.LITE`, sozlama `model`): `scripts/make_lite_model.py` fp16 modeldan yasaydi, `models.yml` uni `models-v1` ga qo'yadi. Vaznlari alohida `.data` faylda (mmap), `packs.py` dagi sha256 o'zgarsa, eski dasturlar uchun nomi ham o'zgarsin.
 - `preview.py`: gapirayotganda ko'rinadigan matn. Natijaga, tarixga va qo'yishga aloqasi yo'q. O'lchash: `scripts/preview_bench.py <audio>`.
 - `packs.py` (model va GPU paketlari, sha256), `net.py` (yuklash), `updater.py` (delta), `recovery.py` (uzilgan yangilanishni qaytarish), `history.py`, `config.py`.
 - `packaging/`: PyInstaller, Inno Setup. `scripts/windows_test.py`: o'rnatilgan dasturni Windows'da sinaydi.

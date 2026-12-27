@@ -9,12 +9,13 @@ def main() -> int:
     import logging.handlers
     import sys
 
-    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    from PySide6.QtCore import QAbstractEventDispatcher, QLibraryInfo, QLocale, QTranslator
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
 
     from speechpad import APP_NAME, VERSION
     from speechpad.paths import data_dir
+    from speechpad.watch import Watch, crash_log
 
     if sys.platform == "win32":
         import ctypes
@@ -26,6 +27,7 @@ def main() -> int:
     logging.basicConfig(
         filename=log_file, encoding="utf-8", level=logging.INFO, format="%(asctime)s %(levelname)s app: %(message)s"
     )
+    crash_log()
     sys.excepthook = lambda *error: logging.critical("Unexpected error", exc_info=error)
 
     qt = QApplication(sys.argv)
@@ -58,13 +60,20 @@ def main() -> int:
     from speechpad.ui.window import Interface
 
     logging.info("%s %s started", APP_NAME, VERSION)
+    running = data_dir() / "running"  # Still there at the next start: the program was cut off.
+    if running.exists():
+        log = logging.getLogger("speechpad")
+        log.warning("The last run ended unexpectedly, see crash.log")
+    running.touch()
+    watch = Watch(QAbstractEventDispatcher.instance())
     app = App()
     interface = Interface(qt, app)
     server.newConnection.connect(lambda: (server.nextPendingConnection(), interface.window.show_front()))
     qt.aboutToQuit.connect(app.close)
     interface.start()
     code = qt.exec()
-    logging.info("Closed")
+    running.unlink(missing_ok=True)
+    logging.info("Closed, frozen %d times", watch.frozen)
     return code
 
 

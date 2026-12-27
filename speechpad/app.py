@@ -81,6 +81,7 @@ class App(QObject):
         self._clean_history()
         self.recorder = audio.Recorder()
         self.engine = Engine(str(models_folder()), str(data_dir() / "speechpad.log"))
+        self.engine.set_model(self.settings["model"])
         self.engine.set_device(self.settings["device"])
         self.installer = packs.Installer()
         self.updater = updater.Updater(updater.program_folder())
@@ -197,7 +198,6 @@ class App(QObject):
         if not ready and not done:
             self.model_needed.emit()
             return False
-        audio.stop_playing()
         self.player.pause()
         self.wake.set_mode("pause")
         window = desktop.foreground()
@@ -428,7 +428,7 @@ class App(QObject):
             self._do_command(job, raw)
             self.status_changed.emit()
             return
-        result = finish(raw, job.settings, lambda: QGuiApplication.clipboard().text())
+        result = finish(raw, job.settings, desktop.clipboard_text)
         if result.action == "undo":
             self.undo()
         elif result.action == "copy":
@@ -594,7 +594,7 @@ class App(QObject):
 
     def clear_history(self) -> None:
         """Delete all texts and recordings."""
-        audio.stop_playing()
+        self.player.stop()  # It holds the file open.
         left = self.history.clear()
         self.last.text, self.last.at, self.last.row = "", None, 0
         self.history_changed.emit()
@@ -695,6 +695,8 @@ class App(QObject):
         if key == packs.WAKE.key:
             self.update_wake()
             return
+        if key in (packs.BASE.key, packs.LITE.key):  # Who downloads a model wants to use it.
+            self.change(model=key)
         if key == packs.GPU.key:
             self.engine.set_device(self.settings["device"])
         if self.settings["load"] == "start":
@@ -712,6 +714,8 @@ class App(QObject):
             self.update_wake()
         if "device" in values:
             self.engine.set_device(values["device"])
+        if "model" in values:
+            self.engine.set_model(values["model"])
         if "unload_minutes" in values:
             self._restart_unload_timer()
         if "ram_unload" in values or "free_gpu_fullscreen" in values:
@@ -770,6 +774,7 @@ class App(QObject):
         self.settings.change(**keep)
         self._cleaned = None  # The file may bring other limits for the history: they count from the next text on.
         i18n.set_language(self.settings["ui_language"])
+        self.engine.set_model(self.settings["model"])
         self.engine.set_device(self.settings["device"])
         self._take_hotkeys()
         self.update_wake()
@@ -801,7 +806,7 @@ class App(QObject):
     def install_update(self) -> bool:
         """Swap the program files and start the new version. The caller quits on True."""
         folder, staging, update = self.updater.folder, self.updater.staging, self.updater.update
-        self.engine.unload()
+        self.engine.unload(wait=True)  # Its files are replaced.
         try:
             updater.apply(folder, staging, update)
         except OSError:
@@ -831,7 +836,7 @@ class App(QObject):
         self.installer.cancel()
         self.updater.cancel()
         self.hotkey.unregister()
-        self.engine.unload()
+        self.engine.unload(wait=True)
         self.history.close()
 
 

@@ -1,4 +1,4 @@
-"""Microphone recording into RAM (16 kHz mono int16), playback and short signals.
+"""Microphone recording into RAM (16 kHz mono int16) and short signals.
 
 NumPy is not imported here: recording needs only bytes, and the window of the app must start light.
 """
@@ -16,6 +16,7 @@ from speechpad.paths import data_dir
 
 log = logging.getLogger(__name__)
 RATE = 16_000
+CLOSE_SECONDS = 1.5  # A driver that does not let go of the microphone must not stop the window.
 HEARD = 0.25  # Loudness of a quiet voice.
 
 
@@ -82,6 +83,7 @@ class Recorder:
 
     def __init__(self):
         self._stream = None
+        self._closing: threading.Thread | None = None
         self._blocks: list[bytes] = []
         self._total_samples = 0
         self._lock = threading.Lock()  # The sound card adds blocks from its own thread.
@@ -122,6 +124,8 @@ class Recorder:
             self._stream = _FakeStream(fake, self._add)
             return
         try:
+            if self._closing is not None and self._closing.is_alive():
+                raise RuntimeError("The driver still holds the microphone of the last recording")
             sd = _sounddevice()
             extra = sd.WasapiSettings(auto_convert=True) if sys.platform == "win32" else None
             self._stream = sd.RawInputStream(
@@ -159,12 +163,20 @@ class Recorder:
         """Close the microphone and return the samples."""
         stream, self._stream = self._stream, None
         if stream is not None:
-            try:
-                stream.stop()
-                stream.close()
-            except Exception:
-                log.exception("Microphone did not close cleanly")
+            self._closing = threading.Thread(target=self._close, args=(stream,), daemon=True)
+            self._closing.start()
+            self._closing.join(CLOSE_SECONDS)
+            if self._closing.is_alive():
+                log.warning("The driver does not let go of the microphone")
         return _samples(self._take())
+
+    @staticmethod
+    def _close(stream) -> None:
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            log.exception("Microphone did not close cleanly")
 
 
 def _samples(blocks: list[bytes]) -> memoryview:
@@ -211,20 +223,3 @@ def signal(kind: str) -> None:
         winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
     except Exception:
         log.exception("Signal was not played")
-
-
-def play(path: Path) -> None:
-    """Play a recording from the history; a second call stops the first."""
-    import numpy as np
-
-    from speechpad.engine.media import decode
-
-    sd = _sounddevice()
-    sd.stop()
-    sd.play(np.concatenate(list(decode(str(path)))), RATE)
-
-
-def stop_playing() -> None:
-    """Stop the playback."""
-    if "sounddevice" in sys.modules:
-        _sounddevice().stop()

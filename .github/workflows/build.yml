@@ -104,6 +104,25 @@ jobs:
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test a frozen program that owns the clipboard
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          python scripts/windows_test.py $env:EXE hung-clipboard
+          $code = $LASTEXITCODE
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          exit $code
+      - name: Test the light model without internet
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          python -c "from speechpad import packs; packs.install(packs.LITE)"
+          if ($LASTEXITCODE) { exit 1 }
+          New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
+          python scripts/windows_test.py $env:EXE lite
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          python -c "from speechpad import packs; packs.remove(packs.LITE); assert packs.installed(packs.BASE)"
+          exit $code
       - name: Test the window and its title bar
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE window
@@ -173,6 +192,9 @@ jobs:
           if (-not (Test-Path old)) { "No other release to compare with"; exit 0 }
           Start-Process (Get-Item old/*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           python scripts/windows_test.py $env:EXE measure
+          "The last release with a frozen program that owns the clipboard"
+          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          python scripts/windows_test.py $env:EXE hung-clipboard
           # The offline tests below expect a computer without the program.
           Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait

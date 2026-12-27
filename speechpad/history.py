@@ -112,6 +112,11 @@ class History:
         files = [p.stat().st_size for p in self.audio_dir.glob("*.ogg")]
         return self._db.execute("SELECT COUNT(*) FROM history").fetchone()[0], len(files), sum(files)
 
+    def empty(self) -> bool:
+        """Whether there is nothing to delete. Unlike `size` it does not look at every file."""
+        text = self._db.execute("SELECT 1 FROM history LIMIT 1").fetchone()
+        return text is None and next(self.audio_dir.glob("*.ogg"), None) is None
+
     def clear(self) -> int:
         """Delete all texts and recordings; the word statistics stay. Returns how many files could not be deleted."""
         self._db.execute("DELETE FROM history")

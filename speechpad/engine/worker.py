@@ -76,15 +76,17 @@ class Worker:
         with self._sending:
             self._conn.send(message)
 
-    def run(self, device: str) -> None:
+    def run(self, device: str, light: bool = False) -> None:
         """Load the model, then serve until the app closes the pipe or asks to quit."""
         from speechpad.engine.asr import GpuError, Recognizer
-        from speechpad.engine.vad import Segmenter
+        from speechpad.engine.vad import LIGHT_MAX_SECONDS, Segmenter
 
         try:
-            self._recognizer = Recognizer(self._models, device, threads_for_this_cpu())
+            self._recognizer = Recognizer(self._models, device, threads_for_this_cpu(), light)
             warm = self._recognizer.warm_up()
             self._segmenter = Segmenter(assets() / "silero_vad.onnx")
+            if light:
+                self._segmenter.max_seconds = LIGHT_MAX_SECONDS
             self._send(("loaded", device, self._recognizer.load_seconds, warm))
             while True:
                 request = self._waiting.popleft() if self._waiting else self._conn.recv()
@@ -97,6 +99,7 @@ class Worker:
         except (EOFError, BrokenPipeError, ConnectionError):
             return
         finally:
+            self._recognizer = self._segmenter = None  # Writing a recording needs no model: give the memory back now.
             self._saver.wait()  # A recording must not stay half written.
 
     def _handle(self, request: tuple) -> None:
@@ -200,7 +203,7 @@ class Worker:
         self._send(("bench", job, len(sample) / 16000, seconds, self._recognizer.device, rss))
 
 
-def main(conn, models: str, device: str, log_path: str | None) -> None:
+def main(conn, models: str, device: str, log_path: str | None, light: bool = False) -> None:
     """Entry point of the engine process."""
     if log_path:
         logging.basicConfig(
@@ -209,12 +212,16 @@ def main(conn, models: str, device: str, log_path: str | None) -> None:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s engine: %(message)s",
         )
+    if log_path:
+        from speechpad.watch import crash_log
+
+        crash_log()
     if sys.stdout is None:  # Windowed app: libraries must have somewhere to print.
         import os
 
         sys.stdout = sys.stderr = open(os.devnull, "w")  # noqa: SIM115
     try:
-        Worker(conn, models).run(device)
+        Worker(conn, models).run(device, light)
     except Exception as error:
         log.exception("Engine stopped")
         try:

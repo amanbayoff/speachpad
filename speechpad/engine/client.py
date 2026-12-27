@@ -45,10 +45,13 @@ class Engine(QObject):
         self._jobs: dict[int, tuple] = {}
         self._retried: set[int] = set()
         self._unsaved = 0  # Recordings the engine is still writing after it gave the text.
+        self._ending: list[threading.Thread] = []  # Wait for the end of old processes.
         self._ids = itertools.count(1)
         self.state = UNLOADED
         self.device = ""
         self.wanted_device = "auto"
+        self.wanted_model = packs.BASE.key  # For the processor.
+        self.light = False  # Whether the running engine has the light model.
         self.avoid_gpu = False
         self._gpu_error: str | None = None
         self.load_seconds = 0.0
@@ -65,20 +68,38 @@ class Engine(QObject):
         return self._process.pid if self._process else None
 
     @property
+    def cpu_pack(self) -> packs.Pack | None:
+        """The model for the processor: the chosen one, or the other when only that is downloaded."""
+        choice = sorted((packs.BASE, packs.LITE), key=lambda pack: pack.key != self.wanted_model)
+        return next((pack for pack in choice if packs.installed(pack)), None)
+
+    @property
     def gpu_only(self) -> bool:
         """Whether the video card must do the work because the model for the processor was never downloaded."""
-        return self.wanted_device != "cpu" and packs.installed(packs.GPU) and not packs.installed(packs.BASE)
+        return self.wanted_device != "cpu" and packs.installed(packs.GPU) and self.cpu_pack is None
 
     @property
     def model_ready(self) -> bool:
         """Whether a model that fits the chosen device is downloaded."""
-        return packs.installed(packs.BASE) or self.gpu_only
+        return self.cpu_pack is not None or self.gpu_only
 
     def set_device(self, wanted: str) -> None:
         """Choose `auto`, `cpu` or `gpu`; the model moves with the next request."""
         self.wanted_device, self._gpu_error = wanted, None
         if self.state != UNLOADED and self.device != self._choose(quiet=True) and not self.busy:
             self.unload()
+
+    def set_model(self, wanted: str) -> None:
+        """Choose `base` or `lite` for the processor; it is loaded with the next request."""
+        self.wanted_model = wanted
+        if self._outdated and not self.busy:
+            self.unload()
+
+    @property
+    def _outdated(self) -> bool:
+        pack = self.cpu_pack
+        running = self.state != UNLOADED and self.device == "cpu"
+        return running and pack is not None and self.light != (pack is packs.LITE)
 
     def _choose(self, quiet: bool = False) -> str:
         if self.gpu_only:  # Nothing to fall back to, so try the card even in a game or with little free memory.
@@ -100,12 +121,15 @@ class Engine(QObject):
 
     def load(self) -> None:
         """Start loading the model unless it is already there."""
+        if self.state == READY and self._outdated and not self._jobs:
+            self.unload()
         if self.state != UNLOADED:
             return
         self.device = self._choose()
+        self.light = self.device == "cpu" and self.cpu_pack is packs.LITE
         ours, theirs = self._context.Pipe()
         self._process = self._context.Process(
-            target=start.engine, args=(theirs, self._models, self.device, self._log_path), daemon=True
+            target=start.engine, args=(theirs, self._models, self.device, self._log_path, self.light), daemon=True
         )
         self._process.start()
         theirs.close()
@@ -134,21 +158,35 @@ class Engine(QObject):
         except RuntimeError:  # The app is closing and the Qt object is gone.
             pass
 
-    def unload(self) -> None:
-        """Stop the engine process. All its RAM and VRAM returns to the system."""
-        if self._process is None:
-            return
+    def unload(self, wait: bool = False) -> None:
+        """Stop the engine process. All its RAM and VRAM returns to the system.
+
+        It may still write a recording, so the window does not wait for its end unless the files must be free.
+        """
+        if self._process is not None:
+            self._end_process()
+        if wait:
+            for thread in self._ending:
+                thread.join()
+
+    def _end_process(self) -> None:
         self._generation += 1
         process, conn = self._process, self._conn
         self._process = self._conn = None
         self._outbox.put(None)
-        process.join(SAVE_SECONDS if self._unsaved else 0.3)
-        self._unsaved = 0
+        seconds, self._unsaved = SAVE_SECONDS if self._unsaved else 0.3, 0
+        thread = threading.Thread(target=self._reap, args=(process, conn, seconds), daemon=True)
+        thread.start()
+        self._ending = [t for t in self._ending if t.is_alive()] + [thread]
+        self._set_state(UNLOADED)
+
+    @staticmethod
+    def _reap(process, conn, seconds: float) -> None:
+        process.join(seconds)
         if process.is_alive():
             process.kill()
             process.join(2)
         conn.close()
-        self._set_state(UNLOADED)
 
     def _set_state(self, state: str) -> None:
         self.state = state

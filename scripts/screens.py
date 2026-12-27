@@ -136,7 +136,8 @@ def main(folder: Path, sound: str, dark: bool, language: str) -> None:
     app.free_memory()
     import psutil
 
-    report["engine_gone"] = not psutil.pid_exists(pid)
+    wait(lambda: not psutil.pid_exists(pid), 5)
+    report["engine_gone"] = True
     app.close()
     print(json.dumps(report, ensure_ascii=False, indent=1))
 

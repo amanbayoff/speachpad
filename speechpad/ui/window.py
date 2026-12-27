@@ -269,7 +269,7 @@ class Wizard(Dialog):
             card.add(item)
             model.addWidget(card)
         if len(self.models) > 1:
-            choice = tr("Достаточно одной модели, любой из двух. Вторую можно загрузить позже в настройках.")
+            choice = tr("Достаточно одной модели. Другую можно загрузить и выбрать позже в настройках.")
             model.addWidget(label(choice, "muted", wrap=True))
         model.addStretch(1)
         microphone = self._step(

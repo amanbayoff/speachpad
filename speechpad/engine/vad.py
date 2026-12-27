@@ -13,6 +13,7 @@ from speechpad.engine.asr import SAMPLE_RATE, cpu_options
 HOP = 512
 CONTEXT = 64
 MAX_SECONDS = 24.0
+LIGHT_MAX_SECONDS = 15.0  # The working memory of the model grows with the length of a piece.
 LONG_SECONDS = 10.0
 PAUSE_SHORT_PIECE = 1.6  # A short piece keeps its pauses: punctuation is better with more context.
 PAUSE_LONG_PIECE = 0.6
@@ -28,6 +29,8 @@ def _drop(items: deque, count: int) -> None:
 class Segmenter:
     """Streaming segmenter. Memory use does not depend on the length of the recording."""
 
+    max_seconds = MAX_SECONDS
+
     def __init__(self, model: str | Path, threshold: float = 0.45):
         self._session = ort.InferenceSession(model, cpu_options(1), ["CPUExecutionProvider"])
         self._threshold = threshold
@@ -40,7 +43,7 @@ class Segmenter:
         pad = int(PAD_SECONDS * SAMPLE_RATE) // HOP
         pauses = [int(s * SAMPLE_RATE) // HOP for s in (PAUSE_SHORT_PIECE, PAUSE_LONG_PIECE)]
         long_piece = int(LONG_SECONDS * SAMPLE_RATE) // HOP
-        max_frames = int(MAX_SECONDS * SAMPLE_RATE) // HOP
+        max_frames = int(self.max_seconds * SAMPLE_RATE) // HOP
         frames: deque[np.ndarray] = deque()  # Frames kept for the current piece (or the lead-in before speech).
         probs: deque[float] = deque()
         first = 0  # Index of frames[0] in the whole stream.

@@ -1,8 +1,9 @@
-# Copies the model files to a prerelease of this repository, so the program has a second source for them.
+# Copies the model files to a prerelease of this repository, so the program has a second source for them, and makes the
+# light model from the FP16 one. A light model that is already there is not touched: programs check its checksum.
 name: models
 on:
   push:
-    branches: ["claude/**"]
+    branches: ["claude/**", main]
     paths: [".github/workflows/models.yml"]
 permissions:
   contents: write
@@ -35,7 +36,22 @@ jobs:
               assert digest.hexdigest() == item.sha256, item.name
               print("OK", item.name)
           EOF
+      - name: Make the light model
+        run: |
+          pip install -q onnx==1.24.0 numpy==2.5.5
+          python scripts/make_lite_model.py out/multilingual_v2_rnnt_encoder.fp16.onnx out/multilingual_v2_rnnt_encoder.int4.onnx
+          python - <<'EOF'
+          import pathlib
+          from speechpad import net, packs
+          for item in packs.LITE.items:
+              found = net.sha256(pathlib.Path("out") / item.name)
+              print(item.name, (pathlib.Path("out") / item.name).stat().st_size, found)
+              assert found == item.sha256, item.name
+          EOF
       - name: Publish
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" --title "Файлы модели" --notes "Служебные файлы: программа скачивает их сама. Модель: ai-sage/GigaAM-Multilingual-v2 (MIT), версия ONNX: istupakov/gigaam-multilingual-v2-onnx (MIT)."
-          gh release upload "$TAG" --clobber out/*
+          have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for file in out/*; do  # What is there stays: somebody may be downloading it.
+            grep -qxF "$(basename "$file")" <<< "$have" || gh release upload "$TAG" "$file"
+          done
