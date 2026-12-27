@@ -23,6 +23,13 @@ def threads_for_this_cpu() -> int:
     return max(1, min(8, cores - 1 if cores > 4 else cores))
 
 
+def little_memory() -> bool:
+    """Whether long pieces of speech would push other programs out of the memory."""
+    import psutil
+
+    return psutil.virtual_memory().total < 4.5 * 2**30
+
+
 class Saver:
     """Writes recordings in its own thread, so the next dictation does not wait: ten minutes of speech take seconds."""
 
@@ -85,7 +92,7 @@ class Worker:
             self._recognizer = Recognizer(self._models, device, threads_for_this_cpu(), light)
             warm = self._recognizer.warm_up()
             self._segmenter = Segmenter(assets() / "silero_vad.onnx")
-            if light:
+            if light or little_memory():
                 self._segmenter.max_seconds = LIGHT_MAX_SECONDS
             self._send(("loaded", device, self._recognizer.load_seconds, warm))
             while True:

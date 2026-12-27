@@ -25,7 +25,7 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 3. `.exe` ni oching. `.bin` ni ochish shart emas, installer uni o'zi topadi va butunligini tekshiradi.
 4. O'rnatilgach, ikkala faylni o'chirsangiz bo'ladi.
 
-**Talab:** 64-bitli Windows 10 (2004) yoki 11, 2 GB RAM (yengil model bilan; oddiy model uchun 6 GB va undan ko'p tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
+**Talab:** 64-bitli Windows 10 (2004) yoki 11, 2 GB RAM (yengil model bilan; oddiy model uchun 4 GB va undan ko'p tavsiya etiladi), diskda 1,5 GB joy. Videokarta shart emas.
 
 ## Ishlatish
 
@@ -100,6 +100,7 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О 
 | Trayda bo'sh turganda CPU | 0 % |
 | Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
 | Yengil model, xato so'zlar (FLEURS, har tilda 14 ta namuna; qavsda oddiy model) | uz 6,0 % (7,0), kk 3,7 % (3,3), ru 1,5 % (1,9) |
+| Oddiy model, vaznlar fayldan o'qilganda (Linux) | o'z xotirasi ≈ 220 MB (avval ≈ 1160 MB), 12 s nutq 0,41 s (avval 0,31 s) |
 | Yengil model, 24 s nutqdan keyin (Linux) | o'z xotirasi ≈ 270 MB, qolgani diskdagi faylning bo'shatsa bo'ladigan nusxasi |
 
 Namunalar kam, shuning uchun foizlar taxminiy. GPU tezligi va VRAM o'lchanmagan.

@@ -345,6 +345,8 @@ class PackRow(QWidget):
         self.load = button(tr("Загрузить"), self._load, primary=True)
         self.stop = button(tr("Остановить"), app.installer.cancel)
         self.delete = button(tr("Удалить"), self._delete)
+        for item in (self.load, self.delete):  # There are several rows: a screen reader must tell them apart.
+            item.setAccessibleName(f"{item.text()}: {tr(pack.title)}")
         texts = QVBoxLayout()
         texts.setSpacing(1)
         texts.addWidget(label(tr(pack.title)))
@@ -427,10 +429,10 @@ def model_rows(app) -> list[PackRow]:
     best = packs.recommended()
     rows = []
     for pack, hint in (
-        (packs.BASE, tr("Точная и быстрая. Для компьютеров с памятью от 6 ГБ.")),
+        (packs.BASE, tr("Точная и быстрая. Для компьютеров с памятью от 4 ГБ.")),
         (
             packs.LITE,
-            tr("Для слабых компьютеров с памятью от 2 ГБ: нужно гораздо меньше памяти, но работает медленнее."),
+            tr("Для самых слабых компьютеров с памятью от 2 ГБ: файл меньше, но работает медленнее."),
         ),
     ):
         rows.append(

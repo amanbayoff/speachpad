@@ -102,7 +102,7 @@ LITE = Pack(
         ),
     ),
 )
-LOW_MEMORY = 6 * 2**30  # Below this the light model is recommended.
+LOW_MEMORY = 3.5 * 2**30  # Below this the light model is recommended.
 
 
 def recommended() -> Pack:
@@ -277,7 +277,7 @@ def remove(pack: Pack) -> None:
     for item in pack.items:
         if item.name in keep:
             continue
-        for name in (item.name, item.name + ".part"):
+        for name in (item.name, item.name + ".part", item.name + ".mapped"):  # The last one: engine/mapped.py.
             (folder / name).unlink(missing_ok=True)
     if pack is GPU or pack is WAKE:
         shutil.rmtree(_unpacked_folder(pack), ignore_errors=True)

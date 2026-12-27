@@ -1,6 +1,7 @@
 """GigaAM Multilingual v2 on ONNX Runtime: one shared encoder, raw and e2e text heads."""
 
 import json
+import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ import psutil
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 
+log = logging.getLogger("engine")
 SAMPLE_RATE = 16_000
 # With 8 GB or less the model takes 220 MB less and is about 25 % slower.
 SMALL_RAM = 8.5 * 2**30
@@ -89,10 +91,28 @@ class Recognizer:
             encoder = self._gpu_encoder(folder)
         else:
             name = f"{PREFIX}_encoder.{'int4' if light else 'int8'}.onnx"
-            encoder = ort.InferenceSession(folder / name, cpu_options(threads, light), ["CPUExecutionProvider"])
+            # The light model already comes in two files.
+            encoder = (None if light else self._mapped_encoder(folder / name, threads)) or ort.InferenceSession(
+                folder / name, cpu_options(threads, light), ["CPUExecutionProvider"]
+            )
         self._new_head = lambda e2e: _Head(folder, config, encoder, e2e)
         self._heads: dict[bool, _Head] = {}  # Most people use only one of the two.
         self.load_seconds = time.perf_counter() - started
+
+    @staticmethod
+    def _mapped_encoder(path: Path, threads: int) -> ort.InferenceSession | None:
+        """Load the encoder so that its weights stay in the file: a fifth of the memory, a little slower."""
+        from speechpad.engine.mapped import mapped
+
+        file = mapped(path)
+        if file is None:
+            return None
+        try:
+            return ort.InferenceSession(file, cpu_options(threads, small=True), ["CPUExecutionProvider"])
+        except Exception:  # A damaged file must not stop the recognition; it is written anew the next time.
+            log.exception("The mapped model does not load")
+            file.unlink(missing_ok=True)
+            return None
 
     @staticmethod
     def _gpu_encoder(folder: Path):

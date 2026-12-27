@@ -224,7 +224,7 @@ def first_start() -> None:
         click(wizard, "Назад")
         time.sleep(0.4)
     began = time.monotonic()
-    click(wizard, "Загрузить")
+    click(wizard, "Загрузить: Модель для процессора")
     time.sleep(6)
     picture("download")
     done = wait(lambda: (DATA / "models/base.ok").exists(), 900, 1)
@@ -322,6 +322,8 @@ def dictation() -> None:
     parent = engine[0].parent()
     for name, process in (("program", parent), ("engine", engine[0])):
         memory = process.memory_info()
+        own = process.memory_full_info().uss  # Without the pages that Windows can take away at once.
+        check(f"{name} keeps little for itself", own < 600 * 2**20, f"{own / 2**20:.0f} MiB")
         say(f"memory of {name}: {memory.rss / 2**20:.0f} MiB, private {memory.private / 2**20:.0f} MiB")
     for process in (parent, engine[0]):
         process.cpu_percent()
@@ -422,8 +424,11 @@ def lite() -> None:
     check("the text is right", "Internet o'zida" in target.text(), target.text()[:200])
     process = engines()[0]
     memory = process.memory_info()
-    say(f"MEASURE lite rss_mib={memory.rss / 2**20:.0f} private_mib={memory.private / 2**20:.0f}")
-    check("the weights stay in the mapped file", memory.private < 600 * 2**20)
+    own = process.memory_full_info().uss
+    say(
+        f"MEASURE lite rss_mib={memory.rss / 2**20:.0f} private_mib={memory.private / 2**20:.0f} own_mib={own / 2**20:.0f}"
+    )
+    check("the weights stay in the mapped file", own < 500 * 2**20)
     target.root.destroy()
     stop_all()
     log = (DATA / "speechpad.log").read_text("utf-8")
