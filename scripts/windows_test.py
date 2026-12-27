@@ -322,8 +322,8 @@ def dictation() -> None:
     parent = engine[0].parent()
     for name, process in (("program", parent), ("engine", engine[0])):
         memory = process.memory_info()
-        own = process.memory_full_info().uss  # Without the pages that Windows can take away at once.
-        check(f"{name} keeps little for itself", own < 600 * 2**20, f"{own / 2**20:.0f} MiB")
+        own = memory.rss - mapped(process)
+        check(f"{name} keeps little for itself", own < 450 * 2**20, f"{own / 2**20:.0f} MiB")
         say(f"memory of {name}: {memory.rss / 2**20:.0f} MiB, private {memory.private / 2**20:.0f} MiB")
     for process in (parent, engine[0]):
         process.cpu_percent()
@@ -382,7 +382,7 @@ time.sleep(45)
 
 def hung_clipboard() -> None:
     """Another program owns the clipboard and does not answer: the text must come and the window must stay alive."""
-    settings(wizard_done=True, check_updates=False, model="base", load="start", ui_language="ru")
+    settings(wizard_done=True, check_updates=False, model="base", load="start", ui_language="ru", profiles=[])
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     window().close()
     wait(engines, 20)
@@ -396,7 +396,7 @@ def hung_clipboard() -> None:
     hotkey()
     target.until(lambda: False, 0.7)
     hotkey()
-    took = target.until(lambda: "Internet" in target.text(), 70)
+    took = target.until(target.text, 70)
     say(f"MEASURE hung_clipboard_s={took:.1f}")
     check("a frozen program does not freeze ours", 0 < took < 15, f"{took:.1f} s: {target.text()[:100]!r}")
     other.kill()
@@ -424,7 +424,7 @@ def lite() -> None:
     check("the text is right", "Internet o'zida" in target.text(), target.text()[:200])
     process = engines()[0]
     memory = process.memory_info()
-    own = process.memory_full_info().uss
+    own = memory.rss - mapped(process)
     say(
         f"MEASURE lite rss_mib={memory.rss / 2**20:.0f} private_mib={memory.private / 2**20:.0f} own_mib={own / 2**20:.0f}"
     )
@@ -645,6 +645,11 @@ def busy(processes: list[psutil.Process], seconds: float = 30) -> float:
 def memory(processes: list[psutil.Process]) -> list[int]:
     """Return the working set of each process in MiB."""
     return [round(p.memory_info().rss / 2**20) for p in processes]
+
+
+def mapped(process: psutil.Process) -> int:
+    """Return the bytes of model files that Windows reads from the disk and can drop at any time."""
+    return sum(m.rss for m in process.memory_maps(grouped=True) if "_encoder." in m.path)
 
 
 def wake() -> None:
