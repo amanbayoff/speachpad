@@ -180,7 +180,9 @@ def worker(monkeypatch):
         Path(path).write_bytes(pcm.tobytes())
 
     monkeypatch.setattr(asr, "Recognizer", Model)
-    monkeypatch.setattr(vad, "Segmenter", lambda _: type("Whole", (), {"split": lambda _, b: [(0.0, b[0])]})())
+    monkeypatch.setattr(
+        vad, "Segmenter", lambda _: type("Whole", (), {"split": lambda _, b: [(0.0, np.concatenate(list(b)))]})()
+    )
     monkeypatch.setattr(media, "save_opus", slow)
     return lambda *requests: Worker(Pipe(*requests), "")
 

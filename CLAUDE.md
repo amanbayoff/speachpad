@@ -30,7 +30,7 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 ## Versiya va reliz
 
-- Versiya uch joyda: `speechpad/__init__.py`, `pyproject.toml`, `speechpad/changelog.json` (eng yangisi tepada). Changelog foydalanuvchiga "Что нового" oynasida chiqadi, sodda yoz.
+- Versiya to'rt joyda: `speechpad/__init__.py`, `pyproject.toml`, `tray/Cargo.toml` (va `cargo check` yangilaydigan `Cargo.lock`), `speechpad/changelog.json` (eng yangisi tepada). Changelog foydalanuvchiga "Что нового" oynasida chiqadi, sodda yoz.
 - `packaging/tested.md` reliz sahifasiga qo'shiladi: faqat haqiqatan sinalganini yoz.
 - Reliz (ruxsatdan keyin): birinchi qatori `Release v1.2.3` bo'lgan commit'ni push qil. Workflow hamma sinovdan keyin relizni va tegni o'zi yaratadi. `git push` bilan teg yuborish bulut sessiyasida 403 beradi.
 - `main` ga `git merge --no-ff` bilan `Merge …` xabarli commit qil. Oxirgi commit `Release v…` bo'lsa, workflow mavjud relizni qayta chiqarmoqchi bo'ladi.
@@ -42,6 +42,8 @@ Foydalanish yo'riqnomasi `README.md` da, versiyalar tarixi `speechpad/changelog.
 
 - `speechpad/app.py`: boshqaruvchi (yozish, natija, xotira, sozlamalar). `speechpad/__main__.py`: ishga tushish, bitta nusxa.
 - `speechpad/engine/`: model alohida jarayonda (`client.py` dastur tomoni, `worker.py` jarayon ichi, `asr.py`, `vad.py`, `gpu.py`, `media.py`). Bu jarayonga Qt oynalari kirmaydi.
+- Fon dasturi `tray/` (Rust, `speechpad-tray.exe`): SpeechPad `unload_minutes` davomida ishlatilmasa butunlay yopiladi, belgi, menyu, tugmalar va mikrofonni shu dastur ushlaydi. Tugma bosilsa darhol yozadi, `SpeechPad.exe --handoff <token>` ni ochadi va davom etayotgan yozuvni pipe orqali beradi. Python tomoni: `win/tray.py` (`Handoff`, `Successor`), `app.take_over`, `app.used`/`may_rest`, `window._rest`. Ikkalasi hech qachon birga belgi yoki tugma ushlamaydi. Fayl yo'q bo'lsa, eski usul (Qt belgisi) ishlaydi. Matn, tugma va standart sozlamalar `tray/data.json` da: `scripts/tray_data.py` yaratadi, qo'lda o'zgartirma.
+- `computer.py`: kuchsiz kompyuterni aniqlash va birinchi sozlamalar. `trouble.py`: jarayon nega ishga tushmaganini tushuntirish.
 - Uyg'otish so'zi: `wake_words.py` (so'zni tekshirish, model bo'laklari), `engine/wake.py` (dastur tomoni), `engine/listener.py` (tinglash jarayoni: ovoz balandligi → VAD → sherpa-onnx KWS; Qt va ASR modeli yo'q). Model `packs.WAKE`, installerga kirmaydi. Testi: `SPEECHPAD_WAKE_TEST_MODELS`.
 - `speechpad/text/`: ovozli buyruqlar, fragmentlar (`snippets.py`), parazit so'zlar (`fillers.py`), lug'at fayli (`wordlist.py`), lotin/kirill. `speechpad/win/`: global tugmalar, matn qo'yish, ovozni pasaytirish (`volume.py`), API kaliti (`secret.py`), Windows bilan birga ishga tushish.
 - `speechpad/i18n.py`, `translations.json`: interfeys tillari. Koddagi ruscha matn tarjima kaliti: `tr("… {name}", name=…)`, f-string yozilmaydi. Yangi matnga o'zbek lotin va qozoqcha tarjima qo'sh (kirill o'zi hosil bo'ladi). Yetishmaganini `scripts/interface_texts.py` ko'rsatadi.
@@ -77,6 +79,12 @@ ffmpeg -v error -y -i tests/uzbek.ogg -ar 16000 -ac 1 /tmp/mic.wav
 SPEECHPAD_FAKE_MIC=/tmp/mic.wav /opt/speechpad-venv/bin/python scripts/screens.py /tmp/shots speechpad/assets/sample.ogg
 ```
 
+Fon dasturi (`apt-get install -y mingw-w64; rustup target add x86_64-pc-windows-gnu`):
+
+```bash
+cd tray && cargo fmt --check && cargo test && cargo clippy --all-targets -- -D warnings && cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
+```
+
 Windows natijasi (logni to'liq o'qima, `PICTURE` qatorlari juda katta):
 
 ```bash
@@ -101,8 +109,11 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Import qilingan sozlama `wake_*` ni ham o'zgartirmaydi: begona fayl mikrofonni yoqmasin.
 - Qotishning isbotlangan sababi (1.5.2): `QClipboard` dan o'qish matnni so'ralgandagina beradigan (delayed rendering: Word, Excel, brauzer) va osilib qolgan dasturni cheksiz kutadi. Buferni faqat `desktop.clipboard_text`/`backup` orqali o'qi. Oyna qotganini Windows'da `IsHungAppWindow` bilan tekshir, `SendMessageTimeout` ko'rsatmaydi.
 - `crash.log` dagi `Windows fatal exception: code 0x8001010d` yiqilish emas: COM uni o'zi ushlaydi, faulthandler baribir yozadi.
+- `QTimer(timeout=signal)` ishlamaydi (signal chaqirilmaydi, xato faqat log'da): `signal.emit` ber.
+- Windows quvurida katta xabar o'quvchini kutadi: testda bir oqimda yozib, keyin o'qima.
+- Sinovda daqiqalarni soniyaga aylantirish: `SPEECHPAD_TEST_MINUTES_ARE_SECONDS`, fon dasturiga jonli soxta mikrofon: `SPEECHPAD_FAKE_MIC_LIVE`.
 - Yangi xavfsizlik teshigi topilsa, testini `tests/test_attacks.py` ga qo'sh.
 
 ## Hali sinalmagan
 
-NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon, uyg'otish so'zi haqiqiy ovozda (faqat sintez ovozi bilan sinalgan), haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi, haqiqiy 2 GB RAM'li kompyuter va sekin HDD (faqat dvigatelning ish xotirasi 450 MB ga cheklab sinalgan: `windows_test.py soak`, `SOAK_LIMIT_MIB`). Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.
+NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon (fon dasturining WASAPI yozuvi faqat bir martalik VB-CABLE bilan sinalgan), uyg'otish so'zi haqiqiy ovozda (faqat sintez ovozi bilan sinalgan), haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi, haqiqiy 2 GB RAM'li kompyuter va sekin HDD (faqat dvigatelning ish xotirasi 450 MB ga cheklab sinalgan: `windows_test.py soak`, `SOAK_LIMIT_MIB`). Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.

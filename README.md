@@ -56,6 +56,8 @@ Asosiy tillar: **o'zbek, qozoq, rus** (jami 21 ta til). Ovozingiz kompyuterdan t
 
 Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgisi → **Выход**.
 
+15 daqiqa ishlatilmasa, SpeechPad xotiradan butunlay chiqadi. Belgi va tugmalarni kichkina `speechpad-tray.exe` (≈8 MB xotira, CPU 0 %) ushlab turadi. Tugmani odatdagidek bosib gapiravering: mikrofon darhol yoqiladi, SpeechPad shu paytda ochiladi. Vaqtini **Настройки → Модели и память → Выгружать модель без работы** da o'zgartirasiz: «Никогда» bo'lsa, dastur yopilmaydi. Uyg'otish so'zi yoqilganda ham yopilmaydi.
+
 ### Uyg'otish so'zi (ixtiyoriy)
 
 Odatda o'chiq. **Настройки → Слово пробуждения** da yoqiladi va modelini (≈17 MB, ingliz tili) bir marta yuklaysiz. Keyin mikrofon doim tinglaydi, lekin hammasi kompyuterning o'zida: internetga hech narsa yuborilmaydi.
@@ -98,6 +100,7 @@ Dastur kuniga bir marta yangi versiyani tekshiradi (**Настройки → О 
 | Gapirayotgandagi matn, 4 yadroli server CPU | har yangilanish ≈ 0,4 s (ko'pi bilan 0,6 s), yozish paytida CPU ≈ 27 % (bir yadroning 107 % i) |
 | Yakuniy matn, tugatish yangilanish paytiga to'g'ri kelsa | 10 s nutqda 0,5 s o'rniga 1,1 s |
 | Trayda bo'sh turganda CPU | 0 % |
+| Windows'da `speechpad-tray.exe` yolg'iz qolganda | 7,8 MB xotira (o'ziniki 1,5 MB), CPU 0 % |
 | Model RAM'i, 24 s nutqdan keyin | sozlashdan oldin 1367 MB, keyin ≈ 1110 MB |
 | Yengil model, xato so'zlar (FLEURS, har tilda 14 ta namuna; qavsda oddiy model) | uz 6,0 % (7,0), kk 3,7 % (3,3), ru 1,5 % (1,9) |
 | Oddiy model, vaznlar fayldan o'qilganda (Linux) | o'z xotirasi ≈ 220 MB (avval ≈ 1160 MB), 12 s nutq 0,41 s (avval 0,31 s) |
@@ -115,6 +118,8 @@ python -m speechpad
 pytest
 ```
 
-Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml` va `speechpad/changelog.json`ni yangilang va `Release v1.2.3` deb boshlanadigan commit yuboring: hamma sinov o'tsa, reliz va teg o'zi chiqadi.
+`tray/` papkasi — fon dasturi (Rust): `cd tray && cargo test && cargo build --release`.
+
+Setup GitHub Actions'da yig'iladi (`.github/workflows/build.yml`) va haqiqiy o'rnatilgan dastur ustida sinaladi. Yangi versiya: `speechpad/__init__.py`, `pyproject.toml`, `tray/Cargo.toml` va `speechpad/changelog.json`ni yangilang va `Release v1.2.3` deb boshlanadigan commit yuboring: hamma sinov o'tsa, reliz va teg o'zi chiqadi.
 
 Foydalanilgan: [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) (MIT), uning [ONNX versiyasi](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx) (MIT), onnx-asr (MIT), Silero VAD (MIT), ONNX Runtime (MIT), Qt/PySide6 (LGPL), FFmpeg/PyAV (LGPL/BSD). Sinov audiolari: Google FLEURS (CC BY 4.0).

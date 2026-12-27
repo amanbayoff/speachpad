@@ -18,3 +18,4 @@ models/
 *.mp3
 .pytest_cache/
 .env
+tray/target/

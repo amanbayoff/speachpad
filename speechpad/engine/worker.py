@@ -6,28 +6,28 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 
+from speechpad.computer import cores, little_memory
 from speechpad.paths import assets
 
 log = logging.getLogger("engine")
+BLOCK = 32 * 512  # About a second, whole frames of the voice detector.
 
 
 def threads_for_this_cpu() -> int:
     """Physical cores without one for the rest of the system, 8 at most: more does not help this model."""
-    import psutil
-
-    cores = psutil.cpu_count(logical=False) or psutil.cpu_count() or 2
-    return max(1, min(8, cores - 1 if cores > 4 else cores))
+    count = cores()
+    return max(1, min(8, count - 1 if count > 4 else count))
 
 
-def little_memory() -> bool:
-    """Whether long pieces of speech would push other programs out of the memory."""
-    import psutil
-
-    return psutil.virtual_memory().total < 4.5 * 2**30
+def sound(pcm: np.ndarray) -> Iterator[np.ndarray]:
+    """Yield int16 samples as numbers from -1 to 1, a second at a time: an hour at once would take 230 MB."""
+    for begin in range(0, len(pcm), BLOCK):
+        yield pcm[begin : begin + BLOCK].astype(np.float32) / 32768
 
 
 class Saver:
@@ -127,8 +127,7 @@ class Worker:
     def _dictate(self, job: int, samples: bytes, language: str, e2e: bool, audio_path: str | None) -> None:
         pcm = np.frombuffer(samples, dtype=np.int16)
         started = time.perf_counter()
-        audio = pcm.astype(np.float32) / 32768
-        pieces = self._segmenter.split([audio])
+        pieces = self._segmenter.split(sound(pcm))
         texts = [" ".join(w.text for w in self._recognizer.recognize(p, language, e2e)) for _, p in pieces]
         text = " ".join(t for t in texts if t)
         self._send(("result", job, text, len(pcm) / 16000, time.perf_counter() - started))
@@ -138,10 +137,10 @@ class Worker:
     def _preview(self, job: int, samples: bytes, language: str, e2e: bool) -> None:
         """Recognise the end of a recording that still goes on. The result of the dictation never uses this."""
         started = time.perf_counter()
-        audio = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768
+        pcm = np.frombuffer(samples, dtype=np.int16)
         words = [
             (w.text, start + w.start, start + w.end)
-            for start, piece in self._segmenter.split([audio])
+            for start, piece in self._segmenter.split(sound(pcm))
             for w in self._recognizer.recognize(piece, language, e2e)
         ]
         self._send(("partial", job, words, time.perf_counter() - started))
@@ -213,15 +212,9 @@ class Worker:
 def main(conn, models: str, device: str, log_path: str | None, light: bool = False) -> None:
     """Entry point of the engine process."""
     if log_path:
-        logging.basicConfig(
-            filename=log_path,
-            encoding="utf-8",
-            level=logging.INFO,
-            format="%(asctime)s %(levelname)s engine: %(message)s",
-        )
-    if log_path:
-        from speechpad.watch import crash_log
+        from speechpad.watch import crash_log, start_log
 
+        start_log(log_path, "engine")
         crash_log()
     if sys.stdout is None:  # Windowed app: libraries must have somewhere to print.
         import os

@@ -43,6 +43,7 @@ class FakeEngine(QObject):
     def __init__(self, *_):
         super().__init__()
         self.state, self.device, self.model_ready, self.gpu_only = client.UNLOADED, "cpu", True, False
+        self.ending = False
         self.avoid_gpu, self.busy, self.pid, self.load_seconds = False, False, None, 0.0
         self.requests, self.loads, self.previews = [], 0, 0
 

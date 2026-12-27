@@ -40,6 +40,7 @@ a = Analysis(
         "onnxruntime.transformers", "onnxruntime.quantization", "onnxruntime.tools", "onnxruntime.datasets",
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtOpenGL", "PySide6.QtPrintSupport", "PySide6.QtSql",
         "PySide6.QtTest", "PySide6.QtDBus", "PySide6.QtXml", "PySide6.QtConcurrent", "sherpa_onnx.cli",
+        "win32api", "win32evtlog", "win32evtlogutil", "pywintypes",  # Only the tests need them.
     ],
 )  # fmt: skip
 
@@ -50,6 +51,9 @@ DROP = (
     "plugins/imageformats/qtga", "plugins/imageformats/qwbmp", "plugins/imageformats/qicns", "plugins/imageformats/qpdf",
     "plugins/platforms/qminimal", "plugins/platforms/qoffscreen", "plugins/platforms/qdirect2d",
     "plugins/platforminputcontexts", "plugins/generic", "plugins/networkinformation", "plugins/tls",
+    "plugins/styles/", "sherpa-onnx-c-api", "sherpa-onnx-cxx-api",  # The Python module of sherpa-onnx has its own copy.
+    "libcrypto-3-x64", "libssl-3-x64",  # Of the TLS plugin that is dropped above. Python brings libcrypto-3.dll.
+    "libportaudio32bit", "libportaudioarm64", "libportaudio64bit-asio", "libportaudio.dylib",
     "silero_vad.jit", "firered", "_conv.onnx", "resample_", "kaldi", "nemo", "whisper", "gigaam_v2",
 )  # fmt: skip
 

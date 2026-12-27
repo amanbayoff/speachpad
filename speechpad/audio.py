@@ -101,6 +101,12 @@ class Recorder:
         return self._failed.is_set()
 
     @property
+    def ended(self) -> str:
+        """How the background program has finished the recording: `end`, `cancel` or nothing."""
+        end = getattr(self._stream, "end", "")
+        return "" if end == "lost" else end
+
+    @property
     def seconds(self) -> float:
         """Length of the current recording."""
         return self._total_samples / RATE
@@ -143,6 +149,13 @@ class Recorder:
             self._stream = None
             log.exception("Microphone failed")
             raise MicrophoneError(tr("Микрофон недоступен. Проверьте подключение и доступ в Windows.")) from error
+
+    def adopt(self, source) -> None:
+        """Go on with a recording that the background program has started (`speechpad.win.tray.Handoff`)."""
+        self._take()
+        self._failed.clear()
+        self._stream = source
+        source.start(self._add, self._failed.set)
 
     def _add(self, data) -> None:
         """Keep a copy of a block of int16 samples: the buffer of the sound card is used again."""

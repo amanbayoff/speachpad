@@ -170,7 +170,7 @@ def test_worker_answers_with_words_and_positions():
     sent = []
     server = worker.Worker(types.SimpleNamespace(send=sent.append), ".")
     word = types.SimpleNamespace(text="salom", start=0.5, end=1.0)
-    server._segmenter = types.SimpleNamespace(split=lambda blocks: [(2.0, blocks[0])])
+    server._segmenter = types.SimpleNamespace(split=lambda blocks: [(2.0, np.concatenate(list(blocks)))])
     server._recognizer = types.SimpleNamespace(recognize=lambda *_: [word])
     server._handle(("preview", 7, bytes(RATE * 2), "uz", True))
     assert sent[0][:3] == ("partial", 7, [("salom", 2.5, 3.0)])

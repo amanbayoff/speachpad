@@ -33,7 +33,7 @@ jobs:
           python scripts/fetch_assets.py
       - name: Check the code
         run: |
-          ruff check speechpad scripts tests
+          ruff check .
           if ($LASTEXITCODE) { exit 1 }
           # The tests of the wake phrase use the real keyword model (6 MB unpacked).
           $env:SPEECHPAD_MODELS = "$PWD\wake-models"
@@ -41,11 +41,31 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item Env:SPEECHPAD_MODELS
           $env:SPEECHPAD_WAKE_TEST_MODELS = "$PWD\wake-models"
-          pytest -q
+          pytest -q -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true | Tee-Object tests.log
+          $code = $LASTEXITCODE
+          "Exit code of the tests: $code"
+          # A process that ended in the middle says nothing: show where it was.
+          if ($code -and -not (Select-String tests.log -Pattern ' in [\d.]+s')) { pytest -v -s 2>&1 | Select-Object -Last 60 }
+          if ($code) { exit 1 }
+      - name: Check and build the background program
+        working-directory: tray
+        run: |
+          cargo --version
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit 1 }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          "TRAY={0}" -f (Resolve-Path target/release/speechpad-tray.exe).Path >> $env:GITHUB_ENV
+          "speechpad-tray.exe {0:N0} KiB" -f ((Get-Item target/release/speechpad-tray.exe).Length/1KB)
       - name: Build
         run: |
           pyinstaller -y --log-level WARN packaging/speechpad.spec
           if ($LASTEXITCODE) { exit 1 }
+          Copy-Item $env:TRAY dist/SpeechPad
           $v = python -c "import speechpad; print(speechpad.VERSION)"
           "VERSION=$v" >> $env:GITHUB_ENV
           if ($env:SUBJECT -like "Release v*" -and $env:SUBJECT -notlike "Release v$v*") { throw "Commit and version differ" }
@@ -78,7 +98,7 @@ jobs:
           python scripts/windows_test.py "$env:LOCALAPPDATA\Programs\SpeechPad\SpeechPad.exe" update
           $code = $LASTEXITCODE
           Stop-Process $server
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
           Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SpeechPad"
@@ -102,21 +122,21 @@ jobs:
           python scripts/windows_test.py $env:EXE dictation
           $code = $LASTEXITCODE
           Remove-NetFirewallRule -DisplayName offline
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           exit $code
       - name: Test a frozen program that owns the clipboard
         if: ${{ !cancelled() && env.EXE }}
         run: |
           python scripts/windows_test.py $env:EXE hung-clipboard
           $code = $LASTEXITCODE
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           exit $code
       - name: Test sixty dictations in a row
         if: ${{ !cancelled() && env.EXE }}
         run: |
           python scripts/windows_test.py $env:EXE soak
           $code = $LASTEXITCODE
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           exit $code
       - name: Test the light model without internet
         if: ${{ !cancelled() && env.EXE }}
@@ -127,7 +147,7 @@ jobs:
           python scripts/windows_test.py $env:EXE lite
           $code = $LASTEXITCODE
           Remove-NetFirewallRule -DisplayName offline
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           python -c "from speechpad import packs; packs.remove(packs.LITE); assert packs.installed(packs.BASE)"
           exit $code
       - name: Test the window and its title bar
@@ -146,8 +166,11 @@ jobs:
           python scripts/windows_test.py $env:EXE wake
           $code = $LASTEXITCODE
           Remove-NetFirewallRule -DisplayName offline
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test the background program that keeps the icon
+        if: ${{ !cancelled() && env.EXE }}
+        run: python scripts/windows_test.py $env:EXE tray
       - name: Measure this version
         if: ${{ !cancelled() && env.EXE }}
         continue-on-error: true
@@ -165,6 +188,7 @@ jobs:
           (Get-Content speechpad/__init__.py -Raw) -replace 'VERSION = ".*"', 'VERSION = "99.0.0"' | Set-Content speechpad/__init__.py
           python -c "import json; p='speechpad/changelog.json'; d=json.load(open(p,encoding='utf-8')); json.dump({'99.0.0':['Проверка обновления'],**d},open(p,'w',encoding='utf-8'),ensure_ascii=False)"
           pyinstaller -y --log-level ERROR --distpath dist99 packaging/speechpad.spec
+          Copy-Item $env:TRAY dist99/SpeechPad
           python scripts/make_manifest.py dist99/SpeechPad web http://127.0.0.1:8765 now.json
           $server = Start-Process python "-m http.server 8765 --bind 127.0.0.1 --directory web" -PassThru -WindowStyle Hidden
           $env:TEST_MANIFEST = "http://127.0.0.1:8765/manifest.json"; $env:TEST_VERSION = "99.0.0"
@@ -200,17 +224,17 @@ jobs:
           Start-Process (Get-Item old/*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           python scripts/windows_test.py $env:EXE measure
           "The last release with a frozen program that owns the clipboard"
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           python scripts/windows_test.py $env:EXE hung-clipboard
           # The offline tests below expect a computer without the program.
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
           # And this version once more, right after it: the machine of a build is not steady.
           Start-Process (Get-Item out/SpeechPad-*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           "This version again"
           python scripts/windows_test.py $env:EXE measure
-          Stop-Process -Name SpeechPad -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           Start-Process "$env:LOCALAPPDATA\Programs\SpeechPad\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
       - name: Offline setups
