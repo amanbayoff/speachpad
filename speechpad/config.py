@@ -6,7 +6,7 @@ import logging
 import os
 from pathlib import Path
 
-from speechpad import wake_words
+from speechpad import computer, wake_words
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
@@ -163,9 +163,9 @@ def _read(path: Path) -> object:
         raise ValueError(str(error)) from error
 
 
-def clean(data: object) -> dict:
-    """Return complete settings, taking only the valid values from `data`."""
-    result = copy.deepcopy(DEFAULTS)
+def clean(data: object, defaults: dict | None = None) -> dict:
+    """Return complete settings, taking only the valid values from `data`. `defaults` are stronger than the usual ones."""
+    result = copy.deepcopy(DEFAULTS) | (defaults or {})
     if isinstance(data, dict):
         for key, value in data.items():
             if key in DEFAULTS and _valid(key, value):
@@ -191,7 +191,8 @@ class Settings(dict):
                     self.path.replace(self.path.with_suffix(".damaged.json"))
                 except OSError:
                     pass
-        self.update(clean(data))
+        # Every saved file is complete, so what the person has now stays as it is.
+        self.update(clean(data, None if self.path.exists() else computer.weak_defaults()))
 
     def change(self, **values) -> None:
         """Set values and save."""
@@ -201,8 +202,11 @@ class Settings(dict):
     def save(self) -> None:
         """Write through a temporary file so a crash cannot leave half a file."""
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(dict(self), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, self.path)
+        try:
+            temporary.write_text(json.dumps(dict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, self.path)
+        except OSError:  # A full disk: the new values work until the program ends.
+            log.exception("Settings were not saved")
 
     def export_to(self, path: str) -> None:
         """Save a copy for another computer."""

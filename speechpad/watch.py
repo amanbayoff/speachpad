@@ -7,6 +7,7 @@ import faulthandler
 import logging
 import threading
 import time
+from pathlib import Path
 
 from speechpad.paths import data_dir
 
@@ -15,6 +16,16 @@ LIMIT = 6.0  # Seconds without an answer after which the place in the code is wr
 MOST = 5  # Traces in one run.
 QUIET = 3  # Seconds without events after which the thread goes to sleep.
 _file = None
+
+
+def start_log(path: Path | str, process: str) -> None:
+    """Write the log of a process. A full disk or a file nobody may write must not stop the program."""
+    try:
+        handler: logging.Handler = logging.FileHandler(path, encoding="utf-8")
+    except OSError:
+        handler = logging.NullHandler()
+    layout = f"%(asctime)s %(levelname)s {process}: %(message)s"
+    logging.basicConfig(handlers=[handler], level=logging.INFO, format=layout)
 
 
 def crash_log():

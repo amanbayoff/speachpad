@@ -2,6 +2,7 @@
 
 import logging
 import math
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -460,12 +461,16 @@ class App(QObject):
         self.last.text, self.last.at, self.last.lang = result.text, datetime.now(), result.lang
         self._type(result.text, job.window)
         self.last.row = 0
-        if self.settings["save_history"]:
-            self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
-        else:
-            self.history.count(result.words)
-        if self._cleaned != date.today():
-            self._clean_history()
+        try:
+            if self.settings["save_history"]:
+                self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
+            else:
+                self.history.count(result.words)
+            if self._cleaned != date.today():
+                self._clean_history()
+        except (sqlite3.Error, OSError):  # A full disk. The text is typed already, that matters most.
+            log.exception("The history was not written")
+            self.notice.emit(tr("История не сохранена. Проверьте свободное место на диске."), "warning")
         self.result_ready.emit(result.text)
         self.history_changed.emit()
 
@@ -696,7 +701,9 @@ class App(QObject):
             self.update_wake()
             return
         if key in (packs.BASE.key, packs.LITE.key):  # Who downloads a model wants to use it.
-            self.change(model=key)
+            # Until the wizard is finished nobody has chosen the preview, and the light model is slow enough without it.
+            quiet = {"preview": False} if key == packs.LITE.key and not self.settings["wizard_done"] else {}
+            self.change(model=key, **quiet)
         if key == packs.GPU.key:
             self.engine.set_device(self.settings["device"])
         if self.settings["load"] == "start":

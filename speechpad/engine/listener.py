@@ -287,12 +287,9 @@ def serve(conn, ear: Ear, microphone: Microphone, events: queue.Queue) -> None:
 def main(conn, folder: str, keywords: str, vad: str, microphone: str, log_path: str | None) -> None:
     """Entry point of the listening process."""
     if log_path:
-        logging.basicConfig(
-            filename=log_path,
-            encoding="utf-8",
-            level=logging.INFO,
-            format="%(asctime)s %(levelname)s wake: %(message)s",
-        )
+        from speechpad.watch import start_log
+
+        start_log(log_path, "wake")
     if sys.stdout is None:  # Windowed app: libraries must have somewhere to print.
         sys.stdout = sys.stderr = open(os.devnull, "w")  # noqa: SIM115
     try:

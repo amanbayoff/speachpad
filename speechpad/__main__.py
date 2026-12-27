@@ -6,7 +6,6 @@ import multiprocessing
 def main() -> int:
     """Run one instance of the app."""
     import logging
-    import logging.handlers
     import sys
 
     from PySide6.QtCore import QAbstractEventDispatcher, QLibraryInfo, QLocale, QTranslator
@@ -15,18 +14,19 @@ def main() -> int:
 
     from speechpad import APP_NAME, VERSION
     from speechpad.paths import data_dir
-    from speechpad.watch import Watch, crash_log
+    from speechpad.watch import Watch, crash_log, start_log
 
     if sys.platform == "win32":
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_NAME)
     log_file = data_dir() / "speechpad.log"
-    if log_file.exists() and log_file.stat().st_size > 1_000_000:  # Both processes write here, so rotate at start.
-        log_file.replace(log_file.with_suffix(".old.log"))
-    logging.basicConfig(
-        filename=log_file, encoding="utf-8", level=logging.INFO, format="%(asctime)s %(levelname)s app: %(message)s"
-    )
+    try:
+        if log_file.exists() and log_file.stat().st_size > 1_000_000:  # Both processes write here, so rotate at start.
+            log_file.replace(log_file.with_suffix(".old.log"))
+    except OSError:
+        pass  # Another process still writes: the next start will do it.
+    start_log(log_file, "app")
     crash_log()
     sys.excepthook = lambda *error: logging.critical("Unexpected error", exc_info=error)
 
@@ -64,7 +64,10 @@ def main() -> int:
     if running.exists():
         log = logging.getLogger("speechpad")
         log.warning("The last run ended unexpectedly, see crash.log")
-    running.touch()
+    try:
+        running.touch()
+    except OSError:
+        pass  # A full disk.
     watch = Watch(QAbstractEventDispatcher.instance())
     app = App()
     interface = Interface(qt, app)

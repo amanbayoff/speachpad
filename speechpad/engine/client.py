@@ -8,7 +8,7 @@ import threading
 
 from PySide6.QtCore import QObject, Signal
 
-from speechpad import packs
+from speechpad import packs, trouble
 from speechpad.engine import start
 from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.i18n import tr
@@ -252,6 +252,13 @@ class Engine(QObject):
     def _restart(self, kind: str, reason: str) -> None:
         """The engine died. On the GPU move to the CPU when its model is there, else try each request once more."""
         can_move = self.device == "gpu" and not self.gpu_only
+        loading = self.state == LOADING
+        if kind == "gone" and self._process is not None:
+            self._process.join(0.5)  # The pipe closes a moment before the process is over.
+            code = self._process.exitcode
+            if reason := trouble.explain(code):
+                kind = "fatal"  # The same would happen again.
+            log.error("Exit code of the engine: %s", code if code is None or code < 0 else hex(code))
         log.error("Engine stopped (%s) on %s: %s", kind, self.device, reason)
         if not can_move and kind == "gpu_failed":
             problem = gpu_problem(gpu_info())
@@ -261,8 +268,8 @@ class Engine(QObject):
             self._gpu_error = reason or "crash"
             self.fallback.emit(tr("Ошибка видеокарты"))
         else:
-            if not self._jobs and kind != "gone":
-                self.broken.emit(reason)
+            if not self._jobs and (kind != "gone" or loading):
+                self.broken.emit(reason or tr("Модуль распознавания остановился"))
             for job in list(self._jobs):
                 if job in self._retried or kind in ("fatal", "gpu_failed"):
                     self._retried.discard(job)

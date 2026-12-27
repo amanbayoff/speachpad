@@ -8,9 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-import psutil
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
+
+from speechpad.computer import spare_memory, total_memory
 
 log = logging.getLogger("engine")
 SAMPLE_RATE = 16_000
@@ -32,8 +33,8 @@ class Word:
     end: float
 
 
-def cpu_options(threads: int, small: bool = False) -> ort.SessionOptions:
-    """Session options tuned for a desktop app; `small` saves memory on every computer."""
+def cpu_options(threads: int, small: bool | None = None) -> ort.SessionOptions:
+    """Session options tuned for a desktop app; `small` saves memory, by default only where there is little."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
@@ -43,7 +44,7 @@ def cpu_options(threads: int, small: bool = False) -> ort.SessionOptions:
     # The arena keeps the largest buffer it ever needed; without it memory falls back after long audio.
     options.enable_cpu_mem_arena = False
     # Weights that are not rearranged stay in the mapped file of the light model, outside of our own memory.
-    if small or psutil.virtual_memory().total < SMALL_RAM:
+    if small or small is None and total_memory() < SMALL_RAM:
         options.add_session_config_entry("session.disable_prepacking", "1")
     return options
 
@@ -91,9 +92,11 @@ class Recognizer:
             encoder = self._gpu_encoder(folder)
         else:
             name = f"{PREFIX}_encoder.{'int4' if light else 'int8'}.onnx"
-            # The light model already comes in two files.
+            # The light model already comes in two files. Rearranged weights make it twice as fast, but they are a
+            # copy of 0.5 GB that belongs to us alone: only for a computer that does not miss it.
+            small = not spare_memory() if light else None
             encoder = (None if light else self._mapped_encoder(folder / name, threads)) or ort.InferenceSession(
-                folder / name, cpu_options(threads, light), ["CPUExecutionProvider"]
+                folder / name, cpu_options(threads, small), ["CPUExecutionProvider"]
             )
         self._new_head = lambda e2e: _Head(folder, config, encoder, e2e)
         self._heads: dict[bool, _Head] = {}  # Most people use only one of the two.
@@ -111,7 +114,10 @@ class Recognizer:
             return ort.InferenceSession(file, cpu_options(threads, small=True), ["CPUExecutionProvider"])
         except Exception:  # A damaged file must not stop the recognition; it is written anew the next time.
             log.exception("The mapped model does not load")
-            file.unlink(missing_ok=True)
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:  # A folder where nothing may be written.
+                log.info("The mapped model cannot be deleted")
             return None
 
     @staticmethod

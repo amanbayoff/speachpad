@@ -198,11 +198,11 @@ def clean_up(folder: Path) -> None:
     shutil.rmtree(data_dir() / "update", ignore_errors=True)
 
 
-def restart(folder: Path) -> None:
+def restart(folder: Path, arguments: list[str] | tuple = ()) -> None:
     """Start the new version; it waits until this one has closed."""
     environment = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
     environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    subprocess.Popen([str(folder / Path(sys.executable).name), "--updated"], cwd=folder, env=environment)
+    subprocess.Popen([str(folder / Path(sys.executable).name), "--updated", *arguments], cwd=folder, env=environment)
 
 
 def register_version(folder: Path) -> None:
