@@ -3,12 +3,24 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from speechpad.app import megabytes
 from speechpad.i18n import tr
 from speechpad.ui.frame import Dialog
 from speechpad.ui.widgets import Choice, button, label, restyle, row
+
+GUIDE_RU = "https://github.com/amanbayoff/speachpad/blob/main/README.md"
+GUIDE_UZ = "https://github.com/amanbayoff/speachpad/blob/main/README.uz.md"
 
 
 def confirm(parent, title: str, text: str, action: str) -> bool:
@@ -120,6 +132,14 @@ class NewsDialog(Dialog):
         super().__init__(parent, tr("Что нового"))
         self.setFixedSize(600, 520)
         self.body.addWidget(label(tr("Что нового"), "title"))
+        guide = QLabel(
+            tr("Инструкция")
+            + ": "
+            + '<a href="{}">{}</a> · <a href="{}">O\'zbekcha</a>'.format(GUIDE_RU, tr("Русский"), GUIDE_UZ)
+        )
+        guide.setTextFormat(Qt.TextFormat.RichText)
+        guide.setOpenExternalLinks(True)
+        self.body.addWidget(guide)
         inside = QWidget()
         inside.setObjectName("scrollBody")
         texts = QVBoxLayout(inside)
