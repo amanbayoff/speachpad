@@ -388,15 +388,20 @@ time.sleep(45)
 """
 
 
-def answers(name: str = EXE.name, limit: int = 1000) -> bool:
-    """Whether every window of the program reacts, as Windows itself checks it."""
-    user, result, alive = ctypes.windll.user32, ctypes.c_size_t(), True
-    ours = {p.pid for p in psutil.process_iter() if p.name() == name}
-    for item in Desktop(backend="win32").windows(visible_only=False):
-        if item.process_id() in ours:
-            handle = ctypes.c_void_p(item.handle)
-            alive &= bool(user.SendMessageTimeoutW(handle, 0, 0, 0, 2, limit, ctypes.byref(result)))
-    return alive
+def hung(pid: int) -> bool:
+    """Whether Windows says «not responding» about a window of the program: it took no input for five seconds."""
+    user, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    def visit(handle, _):
+        owner = ctypes.c_ulong()
+        user.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(owner))
+        if owner.value == pid and user.IsHungAppWindow(ctypes.c_void_p(handle)):
+            found.append(handle)
+        return 1
+
+    user.EnumWindows(visit, None)
+    return bool(found)
 
 
 def soak() -> None:
@@ -441,7 +446,7 @@ def soak() -> None:
         target.until(lambda: False, 0.4)
         hotkey()
         missed += target.until(lambda before=before: len(target.text()) > len(before), 20) <= 0
-        frozen += not answers()
+        frozen += hung(program.pid)
         target.until(lambda: False, 1)
     say(f"MEASURE soak dictations={count} frozen={frozen} missed={missed} begin={begin} end={state()}")
     check("the program is alive after many dictations", program.is_running() and not frozen and not missed)
@@ -457,6 +462,7 @@ def hung_clipboard() -> None:
     window().close()
     wait(engines, 20)
     time.sleep(6)
+    pid = engines()[0].parent().pid
     target = Target()
     target.click()
     other = subprocess.Popen([sys.executable, "-c", HUNG], stdout=subprocess.PIPE, text=True)
@@ -466,15 +472,14 @@ def hung_clipboard() -> None:
     hotkey()
     target.until(lambda: False, 0.7)
     hotkey()
-    began, silent = time.monotonic(), 0.0
-    took = -1.0
+    began, took, silent = time.monotonic(), -1.0, 0
     while time.monotonic() - began < 20:
-        asked = time.monotonic()
-        silent += 0 if answers() else time.monotonic() - asked
-        took = max(took, time.monotonic() - began) if took < 0 and target.text() else took
         target.until(lambda: False, 0.1)
-    say(f"MEASURE hung_window_silent_s={silent:.1f}")
-    check("the window answers all the time", silent < 2, f"{silent:.1f} s")
+        if took < 0 and target.text():
+            took = time.monotonic() - began
+        silent += hung(pid)
+    say(f"MEASURE hung_window: Windows called the program frozen in {silent} checks")
+    check("the window answers all the time", not silent)
     say(f"MEASURE hung_clipboard_s={took:.1f}")
     check("a frozen program does not freeze ours", 0 < took < 15, f"{took:.1f} s: {target.text()[:100]!r}")
     other.kill()

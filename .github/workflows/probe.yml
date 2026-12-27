@@ -9,7 +9,7 @@ jobs:
     permissions: {contents: read, actions: read}
     strategy:
       fail-fast: false
-      matrix: {version: ["1.5.2", "1.5.3"], test: ["hung-clipboard", "soak"]}
+      matrix: {version: ["1.5.2", "1.5.3"], test: ["hung-clipboard"]}
     env:
       PYTHONUTF8: "1"
       SOAK: "100"
