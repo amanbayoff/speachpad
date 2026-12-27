@@ -409,11 +409,24 @@ def soak() -> None:
     import win32clipboard
 
     count = int(os.environ.get("SOAK", "60"))
-    settings(wizard_done=True, check_updates=False, model="base", load="start", ui_language="ru", profiles=[])
+    settings(
+        wizard_done=True,
+        check_updates=False,
+        model=os.environ.get("SOAK_MODEL", "base"),
+        load="start",
+        ui_language="ru",
+        profiles=[],
+    )
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     main = window()
     wait(engines, 20)
-    time.sleep(6)
+    time.sleep(8)
+    if limit := int(os.environ.get("SOAK_LIMIT_MIB", "0")):  # As if other programs needed the memory.
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel.OpenProcess(0x500, False, engines()[0].pid))
+        sizes = ctypes.c_size_t(2**20), ctypes.c_size_t(limit * 2**20)
+        check("the memory is limited", kernel.SetProcessWorkingSetSizeEx(handle, *sizes, 4), f"{limit} MiB")
     target = Target()
     program = engines()[0].parent()
     user, begin, frozen, missed = ctypes.windll.user32, None, 0, 0
@@ -601,6 +614,7 @@ def modes() -> None:
     """Esc cancels; a held key records until it is let go."""
     target = Target()
     texts = lambda: len(list((DATA / "audio").glob("*.ogg")))  # noqa: E731
+    kept = texts()  # Of the tests before.
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     main = window()
     time.sleep(1.5)
@@ -613,7 +627,7 @@ def modes() -> None:
     centered("SpeechPad: сообщение")
     picture("cancelled")
     target.until(lambda: False, 8)
-    check("Esc cancels the recording", not target.text() and not texts(), repr(target.text()))
+    check("Esc cancels the recording", not target.text() and texts() == kept, repr(target.text()))
     hotkey()
     target.until(lambda: False, 0.4)
     hotkey()

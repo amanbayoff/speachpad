@@ -9,10 +9,12 @@ jobs:
     permissions: {contents: read, actions: read}
     strategy:
       fail-fast: false
-      matrix: {version: ["1.5.2", "1.5.3"], test: ["hung-clipboard"]}
+      matrix: {version: ["1.5.3"], test: ["soak"], model: ["base", "lite"], limit: ["0", "450"]}
     env:
       PYTHONUTF8: "1"
-      SOAK: "100"
+      SOAK: "40"
+      SOAK_MODEL: ${{ matrix.model }}
+      SOAK_LIMIT_MIB: ${{ matrix.limit }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +28,7 @@ jobs:
           if ("${{ matrix.version }}" -eq "1.5.2") { gh release download v1.5.2 --pattern "*-setup.exe" --dir old }
           else { gh api repos/amanbayoff/speachpad/actions/artifacts/17983501620/zip > a.zip; Expand-Archive a.zip old }
           Start-Process (Get-ChildItem old -Recurse -Filter *-setup.exe | Select -First 1).FullName "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
-          python -c "from speechpad import packs; packs.install(packs.BASE)"
+          python -c "from speechpad import packs; packs.install(packs.BASE); packs.install(packs.LITE)"
           python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
           $env:TEST_WAV = "$PWD\mic.wav"
           python scripts/windows_test.py "$env:LOCALAPPDATA\Programs\SpeechPad\SpeechPad.exe" ${{ matrix.test }}
