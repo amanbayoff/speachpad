@@ -63,6 +63,11 @@ class Engine(QObject):
         return bool(self._jobs)
 
     @property
+    def ending(self) -> bool:
+        """Whether a stopped process still writes a recording."""
+        return any(thread.is_alive() for thread in self._ending)
+
+    @property
     def pid(self) -> int | None:
         """Process id of the engine, if it runs."""
         return self._process.pid if self._process else None

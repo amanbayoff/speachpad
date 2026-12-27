@@ -113,6 +113,10 @@ class Hotkey(QObject):
             if self._registered.pop(name, None):
                 ctypes.windll.user32.UnregisterHotKey(None, SLOTS[name])
 
+    def pressed_before(self, text: str) -> None:
+        """Remember a hotkey that the background program has noticed: `is_down` must watch the right key."""
+        self._last = parse(text) or (0, 0)
+
     def is_down(self) -> bool:
         """Whether the main key of the last hotkey is still held."""
         return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(self._last[1]) & 0x8000)

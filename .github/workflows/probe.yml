@@ -1,0 +1,74 @@
+# Temporary: quick tests of the background program with a virtual sound card. Removed before the release.
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: "1"
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python scripts/requirements.py > requirements.txt
+          pip install -q -r requirements.txt pyinstaller==6.22.3 pytest ruff pywinauto pillow
+          python scripts/fetch_assets.py
+      - name: Tests
+        continue-on-error: true
+        run: |
+          python -X faulthandler -m pytest -q; "RESULT all $LASTEXITCODE"
+          python -X faulthandler -m pytest -q tests/test_preview.py; "RESULT preview $LASTEXITCODE"
+          exit 0
+      - name: Tray
+        working-directory: tray
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          (Get-Item target/release/speechpad-tray.exe).Length
+      - run: |
+          pyinstaller -y --log-level WARN packaging/speechpad.spec
+          Copy-Item tray/target/release/speechpad-tray.exe dist/SpeechPad
+          $env:PYTHONPATH = "."
+          python -c "from speechpad import packs; packs.install(packs.BASE)"
+          python -c "import wave; from speechpad.engine.media import decode; import numpy as np; a=np.concatenate(list(decode('tests/uzbek.ogg'))); w=wave.open('mic.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes((a*32767).astype('int16').tobytes())"
+          "TEST_WAV=$PWD\mic.wav" >> $env:GITHUB_ENV
+          "EXE=$PWD\dist\SpeechPad\SpeechPad.exe" >> $env:GITHUB_ENV
+      - run: python scripts/windows_test.py $env:EXE tray
+      - name: Virtual sound card
+        if: ${{ !cancelled() && env.EXE }}
+        timeout-minutes: 4
+        run: |
+          Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
+          Start-Service audio*
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile $env:RUNNER_TEMP\cable.zip
+          Expand-Archive $env:RUNNER_TEMP\cable.zip $env:RUNNER_TEMP\cable
+          cd $env:RUNNER_TEMP\cable
+          foreach ($file in Get-ChildItem *.cat, *.sys) {
+            $certificate = (Get-AuthenticodeSignature $file).SignerCertificate
+            if (-not $certificate) { continue }
+            $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("TrustedPublisher", "LocalMachine")
+            $store.Open("ReadWrite"); $store.Add($certificate); $store.Close()
+          }
+          Start-Process .\VBCABLE_Setup_x64.exe -ArgumentList "-i","-h" -Wait
+          Start-Sleep 5
+          Restart-Service audiosrv -Force
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          # Else Windows Server refuses the microphone to every program.
+          foreach ($r in "HKCU:", "HKLM:") { $k = "$r\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"; New-Item -Force "$k\NonPackaged" | Out-Null; Set-ItemProperty $k Value Allow; Set-ItemProperty "$k\NonPackaged" Value Allow }
+      - name: Real microphone path
+        if: ${{ !cancelled() && env.EXE }}
+        run: python .github/probe.py $env:EXE

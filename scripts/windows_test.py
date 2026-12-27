@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, features, wake, measure, autostart, power-failure,
+Steps: first-start, offline-start, dictation, window, modes, features, wake, tray, measure, autostart, power-failure,
 update, setup-says <text> (with a setup as the program)
 """
 
@@ -23,8 +23,9 @@ from PIL import ImageGrab
 from pywinauto import Desktop, mouse
 
 EXE = Path(sys.argv[1])
+TRAY = EXE.with_name("speechpad-tray.exe")
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
-VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50}
+VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50, "up": 0x26, "enter": 0x0D}
 USER = ctypes.windll.user32
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -199,7 +200,7 @@ def engines() -> list[psutil.Process]:
 def stop_all() -> None:
     """Close what this test started."""
     for process in psutil.process_iter(["name", "exe"]):
-        if process.info["name"] == EXE.name:
+        if process.info["name"] in (EXE.name, TRAY.name):
             process.kill()
     time.sleep(1)
 
@@ -804,6 +805,154 @@ def wake() -> None:
     stop_all()
 
 
+def trays() -> list[psutil.Process]:
+    """Return the processes of the background program."""
+    return [p for p in psutil.process_iter(["name"]) if p.info["name"] == TRAY.name]
+
+
+def tray() -> None:
+    """SpeechPad ends when nobody uses it. The small program keeps the icon and the keys and loses not one word."""
+    import wave
+
+    with wave.open(os.environ["TEST_WAV"]) as file:
+        length = file.getnframes() / file.getframerate()
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(**common, unload_minutes=5, hotkey_mode="toggle", hotkey_paste="Ctrl+Alt+P", escape_cancels=True)
+    test = {"SPEECHPAD_FAKE_MIC": os.environ["TEST_WAV"], "SPEECHPAD_TEST_MINUTES_ARE_SECONDS": "1"}
+    # The microphone of the small program speaks at the speed of a person from the moment of the key on.
+    live = {**test, "SPEECHPAD_FAKE_MIC_LIVE": "1"}
+    target = Target()
+
+    def parked(seconds: float = 40) -> float:
+        took = target.until(lambda: trays() and not program_processes(), seconds)
+        target.until(lambda: False, 1)
+        return took
+
+    def alone(name: str) -> None:
+        took = parked()
+        check(name, took >= 0 and len(trays()) == 1 and not program_processes(), f"{took:.1f} s")
+
+    start(**live)
+    main = window()
+    target.until(lambda: False, 8)
+    check("an open window keeps the program", program_processes() and not trays())
+    main.close()
+    target.click()
+    target.root.clipboard_clear()
+    target.root.clipboard_append("old clipboard")
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    check("a dictation before", target.until(target.text) > 0, repr(target.text()))
+    first = target.text()
+    alone("the program ends when nobody uses it, only the small one stays")
+    check("the clipboard outlives the program", target.root.clipboard_get() == "old clipboard")
+    small = trays()
+    small[0].cpu_percent()
+    load, use = busy(small), small[0].memory_info()
+    say(
+        f"MEASURE tray idle_cpu_pct={load} rss_mib={use.rss / 2**20:.1f} private_mib={use.private / 2**20:.1f} "
+        f"exe_kib={TRAY.stat().st_size / 1024:.0f}"
+    )
+    check("it takes no CPU and little memory", load == 0 and use.rss < 20 * 2**20)
+
+    def speak(name: str, keys=hotkey, let_go=hotkey, at_least: str = first) -> None:
+        before = target.text()
+        target.click()
+        keys()
+        target.until(lambda: False, length + 0.3)
+        let_go()
+        took = target.until(lambda: len(target.text()) > len(before), 60)
+        text = target.text()[len(before) :]
+        # A microphone that starts late loses the first words.
+        check(name, text == at_least, f"{took:.2f} s after the last word: {text!r}")
+
+    speak("the key records at once and the whole sentence comes")
+    check("the small program is gone after the handoff", target.until(lambda: not trays(), 10) >= 0)
+    speak("the next dictation in the same program")
+    alone("it ends again")
+    before = target.text()
+    target.click()
+    hotkey("p")
+    target.until(lambda: len(target.text()) > len(before), 30)
+    check("the key for the last text works too", target.text() == before + first, repr(target.text()))
+    alone("and ends again")
+    target.click()
+    hotkey()
+    target.until(lambda: False, 0.4)
+    press("esc")
+    release("esc")
+    before = target.text()
+    target.until(lambda: False, 10)
+    check("Esc cancels before the program is there", target.text() == before)
+    alone("nothing is left of it")
+
+    target.click()
+    hotkey()  # Shorter than the start of the program.
+    target.until(lambda: False, 0.8)
+    hotkey()
+    target.until(lambda: program_processes(), 10)
+    target.until(lambda: False, 12)
+    say(f"0.8 s of speech gave {target.text()[len(before) :]!r}")
+    check("a short recording leaves nothing behind", len(trays()) + len(program_processes()) >= 1)
+    parked()
+    log = (DATA / "speechpad.log").read_text("utf-8")
+    check("it was taken over every time", log.count("Taken over from") >= 4 and "was not taken over" not in log)
+
+    subprocess.Popen([str(EXE)], env={**os.environ, **live})
+    window()
+    check("a start by hand takes the place of the small one", wait(lambda: not trays(), 5) is not None)
+    stop_all()
+
+    settings(hotkey_mode="hold")
+    start(**live)
+    window().close()
+    alone("with the held key too")
+    speak(
+        "a held key records until it is let go",
+        lambda: press("ctrl", "alt", "space"),
+        lambda: release("space", "alt", "ctrl"),
+    )
+    alone("and it ends")
+    owner = USER.FindWindowW("SpeechPadTray", None)
+    USER.PostMessageW(owner, 0x8001, 0, 0x7B)  # A click with the right button on the icon.
+    menu = wait(lambda: USER.FindWindowW("#32768", None), 5)
+    check("the icon has a menu", bool(menu))
+    time.sleep(0.5)
+    picture("tray-menu")
+    for key in ("up", "enter"):  # The last entry ends the program.
+        press(key)
+        release(key)
+        time.sleep(0.3)
+    gone = wait(lambda: not trays() and not program_processes(), 10)
+    check("«Выход» ends everything", gone is not None)
+
+    settings(hotkey_mode="toggle", unload_minutes=0)
+    start(**test)
+    window().close()
+    target.until(lambda: False, 20)
+    check("«never» keeps the program", program_processes() and not trays())
+    stop_all()
+    settings(unload_minutes=5)
+    hidden = TRAY.with_name("speechpad-tray.hidden")
+    TRAY.rename(hidden)
+    start(**test)
+    window().close()
+    target.until(lambda: False, 15)
+    check("without the small program the usual icon stays", bool(program_processes()))
+    stop_all()
+    hidden.rename(TRAY)
+    start(**test)
+    window().close()
+    alone("the last time")
+    TRAY.with_name("SpeechPad.exe").rename(EXE.with_name("moved.exe"))
+    check("it leaves when the program was removed", wait(lambda: not trays(), 10) is not None)
+    EXE.with_name("moved.exe").rename(EXE)
+    settings(unload_minutes=15, hotkey_paste="")
+    target.root.destroy()
+    stop_all()
+
+
 def measure() -> None:
     """How long the program takes to start and to type, and what it costs while it waits. Numbers only."""
     settings(wizard_done=True, check_updates=False, wake_enabled=False, load="first", ui_language="ru")
@@ -866,19 +1015,26 @@ def autostart() -> None:
     click(main, "Запускать вместе с Windows", "CheckBox")  # Stays on: the uninstaller must remove it.
     wait(command, 5)
     stop_all()
+    check("Windows starts the small program", command() == f'"{TRAY}"', command())
     subprocess.Popen(command(), env={**os.environ, "SPEECHPAD_FAKE_MIC": os.environ["TEST_WAV"]})
     time.sleep(8)
     shown = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
-    running = any(p.name() == EXE.name for p in psutil.process_iter())
-    check("Windows starts it into the tray", running and "SpeechPad" not in shown, shown)
+    check("only it runs, without a window", trays() and not program_processes() and "SpeechPad" not in shown, shown)
     target = Target()
     target.focus()
     hotkey()
     centered("SpeechPad: запись")
     press("esc")
     release("esc")
+    stop_all()
+    settings(load="start")  # Whoever wants the model from the start gets the whole program.
+    subprocess.Popen(command(), env={**os.environ, "SPEECHPAD_FAKE_MIC": os.environ["TEST_WAV"]})
+    check("the model is loaded after the login", target.until(engines, 30) >= 0 and not trays())
+    shown = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
+    check("into the tray", "SpeechPad" not in shown, shown)
     target.root.destroy()
     stop_all()
+    settings(load="first")
 
 
 def update() -> None:
@@ -895,6 +1051,7 @@ def update() -> None:
     click(news, "Понятно")
     text = log.read_text(encoding="utf-8")
     check("the new version runs", f"SpeechPad {os.environ['TEST_VERSION']} started" in text)
+    check("the small program came with it", TRAY.exists())
     time.sleep(2)
     left = [p.name for p in EXE.parent.rglob("*.old-version")]
     say(f"files of the old version still present: {left}")
@@ -906,15 +1063,21 @@ def power_failure() -> None:
     folder = EXE.parent
     names = ["_internal/speechpad/changelog.json", "_internal/PySide6/Qt6Core.dll"]
     good = {n: (folder / n).read_bytes() for n in names}
-    for name in names:
-        (folder / name).rename(folder / (name + ".old-version"))
-    (folder / names[0]).write_bytes(b"half")  # The second file is missing: Qt cannot even load.
-    (folder / "update.journal").write_text(json.dumps(names))
-    start()
-    window()
-    check("the interrupted update was undone", all((folder / n).read_bytes() == data for n, data in good.items()))
-    check("the journal is gone", not (folder / "update.journal").exists())
-    stop_all()
+    for program in (EXE, TRAY):  # By hand, and by Windows after the login.
+        for name in names:
+            (folder / name).rename(folder / (name + ".old-version"))
+        (folder / names[0]).write_bytes(b"half")  # The second file is missing: Qt cannot even load.
+        (folder / "update.journal").write_text(json.dumps(names))
+        subprocess.Popen([str(program)])
+        if program == EXE:
+            window()
+        else:
+            wait(lambda: not (folder / "update.journal").exists(), 30)
+            time.sleep(5)
+            check("the small program let the whole one start", program_processes() and not trays())
+        check("the interrupted update was undone", all((folder / n).read_bytes() == data for n, data in good.items()))
+        check("the journal is gone", not (folder / "update.journal").exists())
+        stop_all()
 
 
 say(
@@ -936,6 +1099,7 @@ say(
     "modes": modes,
     "features": features,
     "wake": wake,
+    "tray": tray,
     "measure": measure,
     "autostart": autostart,
     "update": update,

@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 import sqlite3
 import sys
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from speechpad.player import Player
 from speechpad.preview import Preview
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.pipeline import finish, plain, spelling
-from speechpad.win import desktop, secret, volume
+from speechpad.win import autostart, desktop, secret, tray, volume
 from speechpad.win.hotkey import SLOTS, Hotkey, parse
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ MIN_SECONDS = 0.3
 PREVIEW_MS = 1000  # How often the text on the screen follows the speech.
 DUCK_MS = 250  # The start signal is heard before the other sounds become quieter.
 MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
+_MINUTE = 1000 if os.environ.get("SPEECHPAD_TEST_MINUTES_ARE_SECONDS") else 60_000  # In milliseconds.
 MAX_WOKEN_SECONDS = 120  # A recording nobody started by hand must end even in a very noisy room.
 
 
@@ -72,6 +74,7 @@ class App(QObject):
     notice = Signal(str, str)
     model_needed = Signal()
     window_wanted = Signal()  # The wake phrase asks for the window.
+    rest_wanted = Signal()  # Nobody has used the program for some time.
 
     def __init__(self):
         super().__init__()
@@ -86,12 +89,14 @@ class App(QObject):
         self.engine.set_device(self.settings["device"])
         self.installer = packs.Installer()
         self.updater = updater.Updater(updater.program_folder())
+        self.successor = tray.Successor()
         self.hotkey = Hotkey()
         self.ducker = volume.Ducker()
         self.player = Player()
         self.files = FileQueue(self)
         self.assistant = ai.Assistant()
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
+        self._closed = False
         self._woken = False  # The running recording was started by the wake phrase.
         self.last = Last()
         self.cpu_only_reason = ""
@@ -129,6 +134,8 @@ class App(QObject):
         self._update_timer = QTimer(self, interval=6 * 3600_000, timeout=self._check_updates_if_due)
         self._preview_timer = QTimer(self, singleShot=True, timeout=self._ask_preview)
         self._duck_timer = QTimer(self, singleShot=True, timeout=self._duck)
+        self._rest_timer = QTimer(self, singleShot=True, timeout=self.rest_wanted)
+        self.status_changed.connect(self.used)
         self._record_timer = QTimer(self, interval=60, timeout=self._while_recording)
 
     # Recording ---------------------------------------------------------------------------------
@@ -188,10 +195,11 @@ class App(QObject):
                 result["uz_alphabet"] = alphabet
         return result
 
-    def start_recording(self, done=None, second: bool = False) -> bool:
+    def start_recording(self, done=None, second: bool = False, handoff=None) -> bool:
         """Turn the microphone on. The model loads at the same time if it is not in memory.
 
         A test recording (with `done`) also works without a model: then it checks only the microphone.
+        `handoff` is a recording that the background program has started already.
         """
         if self.recording:
             return False
@@ -201,12 +209,15 @@ class App(QObject):
             return False
         self.player.pause()
         self.wake.set_mode("pause")
-        window = desktop.foreground()
+        window = handoff.window if handoff else desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
         self._target = _Job(window=window, done=done, settings=chosen)
         try:
-            self.recorder.start(self.settings["microphone"])
+            if handoff:
+                self.recorder.adopt(handoff)
+            else:
+                self.recorder.start(self.settings["microphone"])
         except audio.MicrophoneError as error:
             self.wake.set_mode("listen")
             self.notice.emit(str(error), "error")
@@ -217,7 +228,7 @@ class App(QObject):
             self._prepare_engine()
         if self.settings["escape_cancels"]:
             self.hotkey.watch_escape()
-        if self.settings["sound"]:
+        if self.settings["sound"] and not handoff:
             audio.signal("start")
         if self.settings["duck_audio"]:
             self._duck_timer.start(DUCK_MS if self.settings["sound"] else 0)
@@ -229,6 +240,27 @@ class App(QObject):
         log.info("Recording started, engine: %s", self.engine.state)
         self.status_changed.emit()
         return True
+
+    def take_over(self, handoff) -> None:
+        """Go on with what the background program has begun when a hotkey was pressed."""
+        second = handoff.slot == "hotkey2"
+        self.hotkey.pressed_before(self.settings[handoff.slot])
+        log.info("Taken over from the background program: %s", handoff.state)
+        if handoff.state == "recording" and not self.recording and self.engine.model_ready:
+            self.start_recording(second=second, handoff=handoff)
+            self._held = handoff.held
+            if handoff.end == "cancel":
+                self.cancel_recording()
+            elif handoff.end == "end":
+                self.stop_recording()
+            return
+        handoff.stop()
+        handoff.close()
+        if handoff.state == "paste":
+            self.paste_last()
+        elif not self.recording and handoff.end != "cancel":
+            # Without a model this shows what is missing. Else the microphone did not open there: here it says why.
+            self._held = self.start_recording(second=second) and handoff.held
 
     def stop_recording(self) -> None:
         """Turn the microphone off and recognise what was said."""
@@ -296,7 +328,9 @@ class App(QObject):
         self.status_changed.emit()
 
     def _while_recording(self) -> None:
-        if self._held and not self.hotkey.is_down():
+        if self.recorder.ended:  # By the background program, a moment before it gave the hotkeys away.
+            self.cancel_recording() if self.recorder.ended == "cancel" else self.stop_recording()
+        elif self._held and not self.hotkey.is_down():
             self.stop_recording()
         elif self.recorder.lost:
             self.notice.emit(tr("Микрофон отключён. Запись остановлена."), "error")
@@ -644,6 +678,31 @@ class App(QObject):
         else:
             self.engine.unload()
 
+    def used(self) -> None:
+        """Start the time anew after which the program may leave the icon to the background program."""
+        minutes = self.settings["unload_minutes"]
+        if minutes and self.successor.available:
+            self._rest_timer.start(round(minutes * _MINUTE))
+        else:
+            self._rest_timer.stop()
+
+    @property
+    def may_rest(self) -> bool:
+        """Whether nothing would be lost if the program ended now."""
+        only_here = self.last.text and self.settings["hotkey_paste"] and not self.settings["save_history"]
+        return not (
+            self.in_use
+            or self.engine.state == LOADING
+            or self.settings["wake_enabled"]  # The listening process belongs to this one.
+            or not self.settings["unload_minutes"]
+            or self.installer.current
+            or self.updater.running
+            or self.updater.staging
+            or self.files.items  # Their texts may not be saved yet.
+            or self.player.playing
+            or only_here
+        )
+
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
@@ -668,7 +727,7 @@ class App(QObject):
     def _restart_unload_timer(self) -> None:
         minutes = self.settings["unload_minutes"]
         if minutes and self.engine.state != UNLOADED:
-            self._unload_timer.start(minutes * 60_000)
+            self._unload_timer.start(round(minutes * _MINUTE))
         else:
             self._unload_timer.stop()
 
@@ -678,6 +737,7 @@ class App(QObject):
         else:
             log.info("Model unloaded: not used for %d minutes", self.settings["unload_minutes"])
             self.engine.unload()
+            self.rest_wanted.emit()  # The same time has passed for the program itself.
 
     def _watch(self) -> None:
         if self.in_use or self.engine.state != READY:
@@ -725,6 +785,7 @@ class App(QObject):
             self.engine.set_model(values["model"])
         if "unload_minutes" in values:
             self._restart_unload_timer()
+            self.used()
         if "ram_unload" in values or "free_gpu_fullscreen" in values:
             self._update_watch()
         if "audio_days" in values or "text_days" in values:
@@ -796,6 +857,8 @@ class App(QObject):
             self.load_model()
         if self.settings["wake_enabled"]:
             self.update_wake()
+        autostart.refresh()
+        self.used()
         QTimer.singleShot(5000, self._check_updates_if_due)
         self._update_timer.start()  # The program may stay in the tray for weeks.
 
@@ -835,6 +898,10 @@ class App(QObject):
 
     def close(self) -> None:
         """Release everything."""
+        if self._closed:
+            return
+        self._closed = True
+        self._rest_timer.stop()
         self.wake.stop()
         self.recorder.stop()
         self.ducker.restore()

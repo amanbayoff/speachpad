@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 from PySide6.QtCore import QAbstractEventDispatcher, QByteArray, QEvent, QObject, QTimer, Signal
 from PySide6.QtWidgets import QWidget
 from test_app import app, engine, qt  # noqa: F401
@@ -22,12 +23,13 @@ class Dispatcher(QObject):
 
 
 @pytest.fixture
-def traces(tmp_path, monkeypatch):
+def traces(tmp_path, monkeypatch, request):
     monkeypatch.setenv("SPEECHPAD_DATA", str(tmp_path))
     monkeypatch.setattr(watch, "_file", None)
     yield tmp_path / "crash.log"
     faulthandler.cancel_dump_traceback_later()
-    faulthandler.disable()
+    # As pytest had it: else a crash in a later test would leave no trace at all.
+    faulthandler.enable(request.config.stash[fault_handler_stderr_fd_key])
 
 
 def test_a_frozen_window_leaves_a_trace(qt, traces):  # noqa: F811

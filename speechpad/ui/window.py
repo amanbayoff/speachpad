@@ -46,6 +46,7 @@ from speechpad.ui.settings_pages import (
     model_rows,
 )
 from speechpad.ui.widgets import Button, Card, Choice, NavButton, button, label, paint, restyle, row, write
+from speechpad.win import tray
 from speechpad.win.autostart import IN_TRAY
 
 log = logging.getLogger(__name__)
@@ -221,6 +222,7 @@ class MainWindow(Framed, QMainWindow):
         """Let the page stop its timers."""
         super().hideEvent(event)
         self.pages[self.current].hidden()
+        self.app.used()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         """Go to the tray or quit."""
@@ -626,6 +628,9 @@ class Interface:
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
         app.window_wanted.connect(self._show_window)
+        app.rest_wanted.connect(self._rest)
+        app.successor.ready.connect(self._successor_ready)
+        self.about_to_rest = lambda: None
         app.updater.found.connect(self._update_found)
         app.updater.ready.connect(self._update_ready)
         qt.styleHints().colorSchemeChanged.connect(self._system_theme)
@@ -717,8 +722,54 @@ class Interface:
         elif self.app.install_update():
             self.quit()
 
-    def start(self) -> None:
-        """Show the window and, when needed, the wizard or the changelog. Windows starts us into the tray."""
+    def join(self, waiting: str) -> None:
+        """Take over a recording that the background program has started when a hotkey was pressed."""
+        handoff = tray.join(waiting) if waiting else None
+        if handoff is None:
+            return
+        if handoff.quit:
+            handoff.stop()
+            handoff.close()
+            QTimer.singleShot(0, self.quit)
+        else:
+            # Now it has released the hotkeys: `started` can take them before the first text is typed.
+            QTimer.singleShot(0, lambda: self.app.take_over(handoff))
+
+    def _can_rest(self) -> bool:
+        return self.app.may_rest and not self.window.isVisible() and QApplication.activeModalWidget() is None
+
+    def _rest(self) -> None:
+        """Nobody has used the program for some time: prepare the small one that keeps the icon and the hotkeys."""
+        if not self._can_rest() or not self.app.successor.available:
+            self.app.used()  # Look again later.
+        elif not self.app.successor.waiting:
+            self.app.engine.unload()
+            self.app.successor.prepare()
+
+    def _successor_ready(self, good: bool) -> None:
+        if not good:
+            return  # Then the usual icon stays, as in the versions before.
+        if not self._can_rest() or self.app.engine.ending:
+            self.app.successor.dismiss()
+            self.app.used()
+            return
+        logging.info("Nobody uses the program: the background program keeps the icon")
+        tray.keep_clipboard()
+        self.tray.hide()
+        self.about_to_rest()
+        self.app.close()
+        self.app.successor.go()
+        self.quit()
+
+    def start(self, waiting: str = "") -> None:
+        """Show the window and, when needed, the wizard or the changelog. Windows starts us into the tray.
+
+        `waiting` is the name of a recording that is going on already: then the window would only be in the way.
+        """
+        if waiting and self.app.settings["wizard_done"]:
+            self.join(waiting)
+            self.app.started()
+            return
         news = self.app.news()
         if IN_TRAY not in sys.argv or news or not self.app.settings["wizard_done"]:
             self.window.show_front()
