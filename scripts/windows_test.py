@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, features, wake, smart, smart-card, tray, measure, autostart, power-failure,
+Steps: first-start, offline-start, dictation, window, modes, features, wake, smart, smart-card, selected, texts, tray, measure, autostart, power-failure,
 update, setup-says <text> (with a setup as the program)
 """
 
@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -26,6 +27,7 @@ EXE = Path(sys.argv[1])
 TRAY = EXE.with_name("speechpad-tray.exe")
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
 VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50, "f": 0x46, "up": 0x26, "enter": 0x0D}
+VK |= {"c": 0x43, "g": 0x47, "j": 0x4A, "k": 0x4B}
 USER = ctypes.windll.user32
 SMART_SECONDS = 25  # How long the dictations for the formatting are.
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -94,6 +96,19 @@ def click(parent, text: str, kind: str = "Button") -> None:
         item.invoke()
     else:
         item.toggle()
+
+
+def click_shown(parent, text: str) -> None:
+    """Press the first visible button with a text: other pages may have the same one."""
+
+    def pressed() -> bool:
+        for item in parent.descendants(control_type="Button"):
+            if item.window_text().strip() == text and item.is_visible() and item.is_enabled():
+                item.invoke()
+                return True
+        return False
+
+    check(f"the button «{text}»", wait(pressed, 30, 0.3) is not None)
 
 
 def hotkey(key: str = "space") -> None:
@@ -179,6 +194,13 @@ class Target:
     def text(self) -> str:
         """Return what was typed."""
         return self.field.get("1.0", "end-1c")
+
+    def held(self) -> str:
+        """Return the text in the clipboard, or nothing while it changes."""
+        try:
+            return self.root.clipboard_get()
+        except tkinter.TclError:
+            return ""
 
     def until(self, condition, seconds: float = 60) -> float:
         """Keep the window alive until something happens; -1 means it did not."""
@@ -960,6 +982,339 @@ def smart_card() -> None:
     stop_all()
 
 
+def told(text: str, seconds: float = 10) -> bool:
+    """Whether the program shows a message with this text."""
+
+    def shown() -> bool:
+        panels = (w for w in Desktop(backend="uia").windows() if w.window_text() == "SpeechPad: сообщение")
+        return any(says(panel, text) for panel in panels)
+
+    return wait(shown, seconds) is not None
+
+
+NOTES = (
+    "yig'ilishda uchta masala ko'rildi birinchi masala maktab ta'miri bo'yicha edi unga 25 million tenge ajratildi "
+    "ikkinchi masala o'quvchilar ovqati haqida bo'ldi Karimov hisobot berdi uchinchi masala sport zali qurilishi "
+    "lekin bu masala hal bo'lmadi keyingi yig'ilish 14 martda soat 10 da bo'ladi hamma o'qituvchilar qatnashishi shart"
+)
+
+
+def selected() -> None:
+    """Change the text that is selected in another program: the alphabet, the letters, the formatting."""
+    target, own = Target(), "old clipboard"
+    field = target.field
+    keys = {"smart_selected_hotkey": "Ctrl+Alt+G", "hotkey_alphabet": "Ctrl+Alt+K", "hotkey_case": "Ctrl+Alt+J"}
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(
+        **common, **keys, hotkey_mode="toggle", smart_device="cpu", smart_always=False, unload_minutes=15,
+        restore_clipboard=True, escape_cancels=True, uz_alphabet="old", add_space=True, profiles=[],
+    )  # fmt: skip
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+
+    def put(text: str, before: str = "", after: str = "", mark: bool = True) -> None:
+        """Write a text into the field and select it, as with the mouse."""
+        target.click()
+        field.delete("1.0", "end")
+        field.insert("1.0", before + text + after)
+        field.tag_remove("sel", "1.0", "end")
+        begin = f"1.0+{len(before)}c"
+        field.mark_set("insert", f"{begin}+{len(text)}c")
+        if mark:
+            field.tag_add("sel", begin, f"{begin}+{len(text)}c")
+        target.root.clipboard_clear()
+        target.root.clipboard_append(own)
+        target.until(lambda: False, 0.3)
+
+    def back(name: str) -> None:
+        took = target.until(lambda: target.held() == own, 5)
+        check(f"the clipboard is given back: {name}", took >= 0, target.held()[:80])
+
+    def quiet(name: str, seconds: float = 2) -> None:
+        old = target.text()
+        target.until(lambda: False, seconds)
+        check(f"the text stays: {name}", target.text() == old, repr(target.text()[:80]))
+
+    # The alphabet.
+    times = []
+    latin, cyrillic = "O'zbekiston yangi yo'lda", "Ўзбекистон янги йўлда"
+    for old, new in ((latin, cyrillic), (cyrillic, latin), (latin, cyrillic)):
+        put(old, "Boshi ", " oxiri.")
+        hotkey("k")
+        times.append(target.until(lambda new=new: target.text() == f"Boshi {new} oxiri.", 10))
+        check(f"the alphabet: {new}", times[-1] >= 0, f"{times[-1]:.2f} s {target.text()!r}")
+        back("the alphabet")
+    check("the alphabet needs less than half a second", sorted(times)[1] < 0.5, times)
+
+    # The letters: the text stays selected, so the next press goes on.
+    put("o'zbekiston. ғалым келди", "Boshi ", " oxiri.")
+    times = []
+    sentence = "O'zbekiston. Ғалым келди"
+    for new in (sentence, sentence.upper(), sentence.lower(), sentence):
+        hotkey("j")
+        times.append(target.until(lambda new=new: target.text() == f"Boshi {new} oxiri.", 10))
+        check(f"the letters: {new}", times[-1] >= 0, f"{times[-1]:.2f} s {target.text()!r}")
+        again = lambda new=new: field.tag_ranges("sel") and field.get("sel.first", "sel.last") == new  # noqa: E731
+        check("the text is selected again", target.until(again, 5) >= 0)
+        target.until(lambda: False, 0.2)
+    check("the letters need less than half a second", sorted(times)[1] < 0.5, times)
+    back("the letters")
+    for _ in range(4):  # Faster than the program can answer.
+        hotkey("j")
+    target.until(lambda: False, 3)
+    check("fast presses do no harm", target.text().lower() == "boshi o'zbekiston. ғалым келди oxiri.", target.text())
+    back("fast presses")
+
+    # Nothing is selected.
+    put("Hech narsa belgilanmagan", mark=False)
+    for key in "gkj":
+        hotkey(key)
+        target.until(lambda: False, 1.6)
+        check(f"without a selection the program says so ({key})", told("Сначала выделите текст"))
+        quiet("nothing was selected", 0.5)
+    back("nothing was selected")
+    put("ism\tyosh\tsinf\nAli\t12\t6\nVali\t13\t7")
+    hotkey("g")
+    target.until(lambda: False, 1)
+    check("a table is not formatted", told("Это таблица"))
+    quiet("a table", 0.5)
+
+    # The formatting.
+    def formatting(count: int) -> bool:
+        return target.until(lambda: log_text().count("Formatting started") > count, 60) >= 0
+
+    def begin() -> None:
+        put(NOTES, "Boshi. ", " Oxiri.")
+        count = log_text().count("Formatting started")
+        hotkey("g")
+        check("the model gets the text", formatting(count))
+
+    begin()
+    check("the panel is there", wait(lambda: window("SpeechPad: запись", 5), 6) is not None)
+    picture("selected-formatting")
+    check("the clipboard is free meanwhile", target.held() == own)
+    old = target.text()
+    took = target.until(lambda: target.text() != old, 200)
+    target.until(lambda: False, 1.5)
+    text = target.text()
+    check("the formatting", took >= 0, f"{took:.1f} s {text!r}")
+    check("the text around it stays", text.startswith("Boshi. ") and text.endswith(" Oxiri."))
+    check("every word is there", words(text) == words(old), words(text))
+    check("marks and lines were added", text.count(".") > 3 and "\n" in text and not text.endswith("  Oxiri."))
+    back("the formatting")
+    picture("selected-formatted")
+
+    begin()
+    press("esc")
+    release("esc")
+    target.until(lambda: False, 1)
+    check("Esc stops it", told("Форматирование отменено"))
+    quiet("Esc", 3)
+    back("Esc")
+
+    begin()
+    field.tag_remove("sel", "1.0", "end")
+    old = target.text()
+    check(
+        "another selection: the text goes to the clipboard",
+        target.until(lambda: "\n" in target.held(), 200) >= 0,
+    )
+    check("with the same words", words(target.held()) == words(NOTES), target.held())
+    check("and the field stays", target.text() == old and told("Окно или выделение изменилось"))
+
+    begin()
+    other = tkinter.Toplevel(target.root)
+    other.title("Other")
+    other.geometry("300x200+700+40")
+    other.attributes("-topmost", True)
+    entry = tkinter.Text(other)
+    entry.pack()
+    entry.insert("1.0", "Begona matn")
+    entry.tag_add("sel", "1.0", "end-1c")
+    other.update()
+    USER.SetCursorPos(other.winfo_rootx() + 100, other.winfo_rooty() + 100)
+    USER.mouse_event(2, 0, 0, 0, 0)
+    USER.mouse_event(4, 0, 0, 0, 0)
+    other.focus_force()
+    entry.focus_set()
+    entry.tag_add("sel", "1.0", "end-1c")
+    old = target.text()
+    came = target.until(lambda: "\n" in target.held(), 200)
+    target.until(lambda: False, 1)
+    check("another window: the text goes to the clipboard", came >= 0)
+    check("and no window is changed", target.text() == old and entry.get("1.0", "end-1c") == "Begona matn")
+    other.destroy()
+
+    # A terminal: Ctrl+C would stop the program in it.
+    note = DATA / "terminal.txt"
+    note.unlink(missing_ok=True)
+    code = (
+        "import sys,time,pathlib;p=pathlib.Path(sys.argv[1]);p.write_text('runs')\n"
+        "try: time.sleep(600)\nexcept KeyboardInterrupt: p.write_text('stopped')"
+    )
+    console = subprocess.Popen(["conhost.exe", sys.executable, "-c", code, str(note)])
+    handle = wait(lambda: USER.FindWindowW("ConsoleWindowClass", None) if note.exists() else 0, 20)
+    check("a terminal is open", bool(handle))
+    Desktop(backend="win32").window(handle=handle).set_focus()
+    target.until(lambda: USER.GetForegroundWindow() == handle, 5)
+    check("the terminal is in front", USER.GetForegroundWindow() == handle)
+    for key in "gkj":
+        hotkey(key)
+        target.until(lambda: False, 1.5)
+        check(f"the terminal is refused ({key})", told("В терминале это не работает"))
+    check("the program in the terminal goes on", note.read_text() == "runs")
+    press("ctrl", "c")
+    release("c", "ctrl")
+    check("a real Ctrl+C would have stopped it", target.until(lambda: note.read_text() == "stopped", 10) >= 0)
+    console.kill()
+    note.unlink(missing_ok=True)
+    stop_all()
+
+    # The voice command. The sentence of the test sound plays its part.
+    settings(commands_enabled=False)
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+    put("", mark=False)
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    check("a dictation", target.until(target.text) > 0)
+    target.until(lambda: False, 1)
+    phrase = target.text().strip()
+    stop_all()
+    settings(commands_enabled=True, commands=[{"phrase": phrase, "action": "format", "lang": "all"}])
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+    put(NOTES, "Boshi. ", " Oxiri.")
+    old = target.text()
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    took = target.until(lambda: target.text() != old, 200)
+    target.until(lambda: False, 1.5)
+    check("the voice command formats the selected text", took >= 0, repr(target.text()))
+    check("with the same words and nothing else", words(target.text()) == words(old))
+    stop_all()
+
+    # Only the small program is there.
+    log = DATA / "speechpad.log"
+    log.unlink(missing_ok=True)
+    settings(commands_enabled=True, unload_minutes=5)
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
+    window().close()
+
+    def alone() -> None:
+        took = target.until(lambda: trays() and not program_processes(), 60)
+        target.until(lambda: False, 1)
+        check("only the small program is there", took >= 0)
+
+    alone()
+    for key, old, new in (("k", latin, cyrillic), ("j", latin.lower(), latin)):
+        put(old, "Boshi ", " oxiri.")
+        hotkey(key)
+        took = target.until(lambda new=new: target.text() == f"Boshi {new} oxiri.", 60)
+        check(f"the key {key} works from the small program", took >= 0, f"{took:.2f} s {target.text()!r}")
+        back("the small program")
+        alone()
+    put(NOTES, "Boshi. ", " Oxiri.")
+    old = target.text()
+    hotkey("g")
+    took = target.until(lambda: target.text() != old, 200)
+    target.until(lambda: False, 1.5)
+    check(
+        "the formatting works from the small program", took >= 0 and words(target.text()) == words(old), target.text()
+    )
+    alone()
+    text = log_text()
+    check("the small program handed it over", text.count("Taken over from the background program: selected") == 3)
+    check("the microphone was never on", "Recording started" not in text and "Recognised" not in text)
+    settings(**dict.fromkeys(keys, ""), unload_minutes=15)
+    target.root.destroy()
+    stop_all()
+
+
+_NEWEST = "SELECT text, plain FROM history WHERE blocks IS NOT NULL AND id = (SELECT MAX(id) FROM history)"
+
+
+def texts() -> None:
+    """The formatting for one program, of the history and of a file."""
+    target = Target()
+    long = Path(os.environ["TEST_LONG_WAV"])
+    profile = {
+        "exe": Path(sys.executable).name.lower(),
+        "language": "",
+        "output": "",
+        "alphabet": "",
+        "paste": "ctrl_v",
+    }
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(
+        **common, hotkey_mode="toggle", smart_device="cpu", unload_minutes=15, commands_enabled=False,
+        profiles=[{**profile, "smart": "always"}], smart_always=False, preview=False,
+    )  # fmt: skip
+
+    def speak() -> str:
+        before = target.text()
+        target.click()
+        target.field.mark_set("insert", "end")
+        hotkey()
+        target.until(lambda: False, SMART_SECONDS)
+        hotkey()
+        check("a text comes", target.until(lambda: len(target.text()) > len(before), 200) >= 0)
+        target.until(lambda: False, 1.5)
+        return target.text()[len(before) :]
+
+    start(SPEECHPAD_FAKE_MIC=str(long))
+    window().close()
+    text = speak()
+    check("«always» in the profile of the program", "\n" in text.strip(), repr(text))
+    stop_all()
+    settings(profiles=[{**profile, "smart": "never"}], smart_always=True)
+    start(SPEECHPAD_FAKE_MIC=str(long))
+    window().close()
+    plain = speak()
+    check("«never» is stronger than the common setting", "\n" not in plain.strip(), repr(plain))
+
+    start()  # The program is there already and shows its window.
+    main = window()
+    click(main, "История", "CheckBox")
+    click_shown(main, "Отформатировать")
+    newest = sqlite3.connect(DATA / "history.db", isolation_level=None)
+    row = wait(lambda: newest.execute(_NEWEST).fetchone(), 200, 0.5)
+    check("the history formats", row is not None)
+    newest.close()
+    time.sleep(1)
+    picture("history-formatted")
+    check("both texts are kept", row[1] == plain.strip() and "\n" in row[0], row)
+    check("with the same words", words(row[1]) == words(row[0])[-len(words(row[1])) :])
+
+    def choose(title: str, path: str) -> None:
+        """Type a name into a dialog of Windows."""
+        dialog = Desktop(backend="win32").window(title=title)
+        dialog.wait("visible", timeout=20)
+        dialog.child_window(class_name="Edit", found_index=0).set_edit_text(path)
+        dialog.child_window(class_name="Button", control_id=1).click()
+
+    click(main, "Файлы", "CheckBox")
+    click_shown(main, "Выбрать файлы")
+    choose("Выберите файлы", str(long))
+    check("the file is recognised", wait(lambda: says(main, "Готово"), 200, 0.5) is not None)
+    click_shown(main, "Отформатировать")
+    shown = lambda: main.child_window(title="С форматированием", control_type="Edit").exists()  # noqa: E731
+    check("the text of a file is formatted", wait(shown, 400, 0.5) is not None)
+    picture("file-formatted")
+    out = long.with_suffix(".txt")
+    out.unlink(missing_ok=True)
+    click_shown(main, "Сохранить…")
+    choose("Сохранить", str(out))
+    check("it is saved", wait(out.exists, 20) is not None)
+    saved = out.read_text("utf-8-sig")
+    check("with paragraphs", "\n\n" in saved, repr(saved))
+    settings(profiles=[], smart_always=False, commands_enabled=True, preview=True)
+    target.root.destroy()
+    stop_all()
+
+
 def trays() -> list[psutil.Process]:
     """Return the processes of the background program."""
     return [p for p in psutil.process_iter(["name"]) if p.info["name"] == TRAY.name]
@@ -1256,6 +1611,8 @@ say(
     "wake": wake,
     "smart": smart,
     "smart-card": smart_card,
+    "selected": selected,
+    "texts": texts,
     "tray": tray,
     "measure": measure,
     "autostart": autostart,

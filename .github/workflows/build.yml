@@ -188,6 +188,24 @@ jobs:
           $code = $LASTEXITCODE
           Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test the selected text of other programs without internet
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          $engine = "$env:LOCALAPPDATA\SpeechPad\models\smart\speechpad-format.exe"
+          foreach ($exe in $env:EXE, $engine) { New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $exe -Action Block | Out-Null }
+          python scripts/windows_test.py $env:EXE selected
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
+          exit $code
+      - name: Test the formatting for one program, of the history and of a file
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          $env:TEST_LONG_WAV = "$PWD\long.wav"
+          python scripts/windows_test.py $env:EXE texts
+          $code = $LASTEXITCODE
+          Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
+          exit $code
       - name: Test the background program that keeps the icon
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE tray

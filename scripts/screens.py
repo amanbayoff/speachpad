@@ -72,7 +72,16 @@ def main(folder: Path, sound: str, dark: bool, language: str) -> None:
     report["cancelled"] = not app.engine.busy and app.status == "ready"
     address = "Toshkent sh., Chilonzor tumani, 12-uy, 45-xonadon"
     app.change(
-        profiles=[{"exe": "winword.exe", "language": "", "output": "", "alphabet": "cyrillic", "paste": "ctrl_v", "smart": "always"}]
+        profiles=[
+            {
+                "exe": "winword.exe",
+                "language": "",
+                "output": "",
+                "alphabet": "cyrillic",
+                "paste": "ctrl_v",
+                "smart": "always",
+            }
+        ]
     )
     app.change(snippets=[{"phrase": "manzil", "text": address}, {"phrase": "менің мекенжайым", "text": "Шымкент қ."}])
     for name in KEYS:
