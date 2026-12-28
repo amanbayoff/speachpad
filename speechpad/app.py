@@ -114,11 +114,11 @@ class App(QObject):
         self.hotkey = Hotkey()
         self.ducker = volume.Ducker()
         self.player = Player()
-        self.files = FileQueue(self)
         self.assistant = ai.Assistant()
         self.formatter = service.Formatter()
         self.selection = Selection(self)
         self.batch = Batch(self)
+        self.files = FileQueue(self)
         self.row_jobs: dict[int, Job] = {}  # Rows of the history that are being formatted.
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
         self._closed = False

@@ -20,8 +20,10 @@ from PySide6.QtWidgets import (
 from speechpad import export
 from speechpad.files import DONE, EMPTY, FAILED, STOPPED, WAITING, WORKING, Item, save_all
 from speechpad.i18n import tr
+from speechpad.smart import markup
 from speechpad.ui import theme
-from speechpad.ui.widgets import Card, Choice, Page, button, label, restyle, row
+from speechpad.ui.pages import progress
+from speechpad.ui.widgets import Card, Choice, Page, button, label, restyle, row, write
 
 _START, _END = (QTextCharFormat.Property.UserProperty + i for i in (1, 2))
 STATES = {
@@ -210,6 +212,16 @@ class FilesPage(Page):
         self.state = label("", "ok")
         self.text = Transcript(self._clicked)
         self.text.textChanged.connect(self._edited)
+        self.view = QTextEdit(readOnly=True)
+        self.view.setAccessibleName(tr("С форматированием"))
+        self.view.setMinimumHeight(170)
+        self.view.hide()
+        looks = [("formatted", tr("С форматированием")), ("plain", tr("По словам, со временем"))]
+        self.look = Choice(looks, "formatted", lambda _: self.refresh(), width=230)
+        self.look.setAccessibleName(tr("Какой текст показать и сохранить"))
+        self.format = button(tr("Отформатировать"), lambda: self.item and self.queue.format(self.item))
+        self.format.setToolTip(tr("Разделить текст на абзацы с заголовками. Слова не меняются, интернет не нужен"))
+        self.formatting = label("", "muted", wrap=True)
         self.play = button(tr("Слушать"), self._play)
         self.slider = QSlider(Qt.Orientation.Horizontal, maximum=1000)
         self.slider.setAccessibleName(tr("Место в записи"))
@@ -224,11 +236,13 @@ class FilesPage(Page):
         self.kind.setAccessibleName(tr("Формат файла"))
         self.save = button(tr("Сохранить…"), self._save, primary=True)
         self.save_every = button(tr("Сохранить все в папку…"), self._save_every)
-        result.add(row(self.name, None, self.state), self.text, self.sound, self.click)
+        result.add(row(self.name, None, self.state), row(self.format, self.look, self.formatting, None))
+        result.add(self.text, self.view, self.sound, self.click)
         result.add(row(self.kind, self.save, self.save_every, None))
         self.body.addWidget(result, 1)
 
         self._loading = False
+        self._shown: list | None = None  # The formatted text on the screen.
         self._timer = QTimer(self, interval=150, timeout=self._follow)  # Runs only while a file plays.
         self.queue.changed.connect(self.refresh)
         self.queue.advanced.connect(self._advanced)
@@ -307,8 +321,29 @@ class FilesPage(Page):
         restyle(self.state)
         if done and item.lines and not self.text.toPlainText():
             self._show_text()
+        self._show_formatting()
         self._progress()
         self._follow()
+
+    @property
+    def _formatted(self) -> bool:
+        """Whether the person wants to see and to save the formatted texts."""
+        return self.look.currentData() == "formatted"
+
+    def _show_formatting(self) -> None:
+        item = self.item
+        done, blocks = item is not None and item.state == DONE, item.blocks if item else []
+        busy = item is not None and item.formatting
+        self.format.setVisible(done and not blocks)
+        self.format.setText(tr("Остановить форматирование") if busy else tr("Отформатировать"))
+        self.look.setVisible(bool(blocks))
+        write(self.formatting, progress(item.job) if item and item.job else "")
+        formatted = bool(blocks) and self._formatted
+        if formatted and blocks is not self._shown:
+            self.view.setHtml(markup.to_html(blocks))
+            self._shown = blocks
+        self.view.setVisible(formatted)
+        self.text.setVisible(not formatted)
 
     def _show_text(self) -> None:
         self._loading = True
@@ -346,7 +381,7 @@ class FilesPage(Page):
 
     def _edited(self) -> None:
         if not self._loading and self.item and self.item.state == DONE:
-            self.item.lines = self.text.lines()
+            self.queue.edit(self.item, self.text.lines())
 
     # Sound -------------------------------------------------------------------------------------
 
@@ -408,7 +443,7 @@ class FilesPage(Page):
             return
         path = path if path.lower().endswith(f".{suffix}") else f"{path}.{suffix}"
         try:
-            export.save(path, kind, self.item.lines, self.item.path.name)
+            export.save(path, kind, self.item.lines, self.item.path.name, self.item.blocks if self._formatted else [])
         except OSError as error:
             self.app.notice.emit(tr("Файл не сохранён: {reason}", reason=error.strerror), "error")
         else:
@@ -419,7 +454,7 @@ class FilesPage(Page):
         if not folder:
             return
         try:
-            count = save_all(self.queue.items, Path(folder), self.kind.currentData())
+            count = save_all(self.queue.items, Path(folder), self.kind.currentData(), self._formatted)
         except OSError as error:
             self.app.notice.emit(tr("Файл не сохранён: {reason}", reason=error.strerror), "error")
         else:
