@@ -26,6 +26,7 @@ from speechpad.player import Player
 from speechpad.preview import Preview
 from speechpad.selection import FORMAT, Selection
 from speechpad.smart import markup, prompts, service
+from speechpad.smart.batch import NONE, Batch, Job
 from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
@@ -117,6 +118,7 @@ class App(QObject):
         self.assistant = ai.Assistant()
         self.formatter = service.Formatter()
         self.selection = Selection(self)
+        self.batch = Batch(self)
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
         self._closed = False
         self._gpu_told = False  # That the video card is not used for formatting any more.
@@ -600,6 +602,17 @@ class App(QObject):
         self._ask_formatter(number, text, guess_language(text, self.settings["languages"]), written=True, title=title)
         return number
 
+    def format_later(self, text: str, titles: int = NONE) -> Job | None:
+        """Format a text in the background. Without the model, or when there is nothing to do, it says so."""
+        problem = service.refusal(text)
+        if not problem and not service.ready():
+            self.smart_model_needed.emit()
+            problem = tr("Модель форматирования не загружена")
+        if problem:
+            self.notice.emit(problem, "warning")
+            return None
+        return self.batch.start(text, titles)
+
     def _on_formatted(self, number: int, outcome, why: str) -> None:
         pending = self._pending.get(number)
         self._restart_unload_timer()
@@ -638,6 +651,7 @@ class App(QObject):
         """End the process with the model: its files are going to be deleted."""
         self.cancel_formatting()
         self.selection.cancel()
+        self.batch.stop_all()
         self.formatter.unload(wait=True)
 
     def cancel_formatting(self) -> None:
@@ -949,7 +963,8 @@ class App(QObject):
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        return self.recording or self.engine.busy or self.files.busy or self.recognising or self.selection.busy
+        busy = self.engine.busy or self.files.busy or self.selection.busy or self.formatter.busy or self.batch.busy
+        return self.recording or self.recognising or busy
 
     def _on_engine_state(self, state: str) -> None:
         if state == READY:

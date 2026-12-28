@@ -66,6 +66,16 @@ def explain(why: str) -> str:
     return tr("ответ модели не прошёл проверку")
 
 
+def refusal(text: str) -> str:
+    """Return why a text that somebody has written cannot be formatted, or nothing."""
+    if ready_text.is_table(text):
+        return tr("Это таблица: её текст не изменяется")
+    words = ready_text.words(text)
+    if words < ready_text.LEAST:
+        return tr("Для форматирования нужно хотя бы {count} слов подряд", count=ready_text.LEAST)
+    return ""
+
+
 @dataclass
 class _Request:
     kind: str  # `text`, `warm`, `unload`, `cards` or `end`.

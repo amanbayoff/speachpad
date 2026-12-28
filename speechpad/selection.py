@@ -235,12 +235,9 @@ class Selection(QObject):
     def _format(self, text: str):
         app = self._app
         self._give_back()  # The model needs some time, and the person may need the clipboard.
-        if "\t" in text.strip():
-            raise Refused(tr("Это таблица: её текст не изменяется"))
-        words = ready.words(text)
-        if words < ready.LEAST:
-            raise Refused(tr("Для форматирования нужно хотя бы {count} слов подряд", count=ready.LEAST))
-        if words > ready.MOST:
+        if problem := service.refusal(text):
+            raise Refused(problem)
+        if (words := ready.words(text)) > ready.MOST:
             raise Refused(
                 tr(
                     "Текст слишком длинный: {words} слов из {most}. Выделите его по частям.",

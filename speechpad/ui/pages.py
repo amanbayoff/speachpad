@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDateEdit,
@@ -24,7 +24,9 @@ from speechpad import export
 from speechpad.history import blocks_of
 from speechpad.i18n import tr
 from speechpad.languages import LANGUAGES
+from speechpad.smart import batch, markup, service
 from speechpad.text import translit
+from speechpad.text.change import next_case
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button
@@ -51,6 +53,15 @@ def when(moment: datetime) -> str:
 def spaced(number: int) -> str:
     """Format a number with thin gaps between thousands."""
     return f"{number:,}".replace(",", "\u00a0")
+
+
+def progress(job) -> str:
+    """Say how far the formatting of a text is, and how it has ended."""
+    if job.open:
+        return tr("Форматирование: {percent} %", percent=job.percent)
+    if job.state != batch.DONE:
+        return tr("Не получилось: {reason}", reason=service.explain(job.why))
+    return tr("Часть текста осталась без форматирования: модель не справилась с ней") if job.plain else ""
 
 
 class HomePage(Page):
@@ -355,7 +366,7 @@ class HistoryPage(Page):
 
 
 class ConverterPage(Page):
-    """Uzbek alphabets."""
+    """A text from anywhere: its Uzbek alphabet, its formatting, small and capital letters."""
 
     MODES = {
         "cyrillic": ("Латиница", "Кириллица", translit.latin_to_cyrillic, translit.cyrillic_to_latin),
@@ -363,9 +374,12 @@ class ConverterPage(Page):
     }
 
     def __init__(self, app):
-        super().__init__(tr("Конвертер письменности"))
+        super().__init__(tr("Конвертер текста"))
         self.app = app
         self.mode, self.back = "cyrillic", False
+        self.blocks: list = []  # The result with its formatting.
+        self.job = None  # A text that is being formatted.
+        self._case = False  # Whether the result comes from the button for the letters: the next press goes on with it.
         group = QButtonGroup(self)
         chips = []
         for key, text in (("cyrillic", tr("Латиница ↔ Кириллица")), ("new", tr("Старая ↔ Новая латиница"))):
@@ -382,35 +396,90 @@ class ConverterPage(Page):
         grid.setSpacing(12)
         for column, (title, field) in enumerate(((tr("Исходный текст"), self.source), (tr("Результат"), self.target))):
             field.setMinimumHeight(260)
+            field.setAccessibleName(title)
             grid.addLayout(row(label(title, "cardTitle"), None, self.names[column]), 0, column)
             grid.addWidget(field, 1, column)
             grid.setColumnStretch(column, 1)
         self.body.addLayout(grid, 1)
         self.convert = button(tr("Преобразовать  →"), self._convert, primary=True)
-        self.convert.setEnabled(False)
-        self.source.textChanged.connect(lambda: self.convert.setEnabled(bool(self.source.toPlainText().strip())))
-        copy = button(tr("Копировать"), lambda: QGuiApplication.clipboard().setText(self.target.toPlainText()))
-        self.body.addLayout(row(None, self.convert, button(tr("⇄ Поменять местами"), self._swap), copy, None))
+        self.format = button(tr("Отформатировать"), self._format)
+        self.format.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
+        self.case = button(tr("Сменить регистр"), self._next_case)
+        self.case.setToolTip(tr("Как Shift+F3 в Word: строчные, как в предложении, ПРОПИСНЫЕ"))
+        self.swap = button(tr("⇄ Поменять местами"), self._swap)
+        self.copy = button(tr("Копировать"), lambda: app.copy(self._result(), self.blocks))
+        self.state = label("", "muted", wrap=True)
+        self.body.addLayout(row(None, self.convert, self.format, self.case, None))
+        self.body.addLayout(row(None, self.swap, self.copy, None))
+        self.body.addWidget(self.state)
+        self.source.textChanged.connect(self._edited)
+        app.batch.changed.connect(self._progress)
         self._names()
+        self._buttons()
 
     def _names(self) -> None:
         pair = self.MODES[self.mode][:2]
         for name, text in zip(self.names, pair[::-1] if self.back else pair, strict=True):
             name.setText(tr(text))
 
+    def _buttons(self) -> None:
+        there, busy = bool(self.source.toPlainText().strip()), self.job is not None
+        for control in (self.convert, self.case, self.swap):
+            control.setEnabled((there or control is self.swap) and not busy)
+        self.format.setEnabled(there or busy)
+        self.format.setText(tr("Остановить") if busy else tr("Отформатировать"))
+        self.copy.setEnabled(bool(self.target.toPlainText()))
+
+    def _edited(self) -> None:
+        self._case = False
+        self._buttons()
+
+    def _result(self) -> str:
+        return markup.to_plain(self.blocks) if self.blocks else self.target.toPlainText()
+
+    def _show(self, text: str, blocks: list | None = None) -> None:
+        self.blocks, self._case = blocks or [], False
+        self.target.setHtml(markup.to_html(blocks)) if blocks else self.target.setPlainText(text)
+        self.state.clear()
+        self._buttons()
+
     def _set_mode(self, mode: str) -> None:
         self.mode, self.back = mode, False
-        self.target.clear()
+        self._show("")
         self._names()
 
     def _convert(self) -> None:
-        self.target.setPlainText(self.MODES[self.mode][3 if self.back else 2](self.source.toPlainText()))
+        self._show(self.MODES[self.mode][3 if self.back else 2](self.source.toPlainText()))
+
+    def _next_case(self) -> None:
+        self._show(next_case(self._result() if self._case else self.source.toPlainText()))
+        self._case = True
 
     def _swap(self) -> None:
         self.back = not self.back
-        self.source.setPlainText(self.target.toPlainText())
-        self.target.clear()
+        self.source.setPlainText(self._result())
+        self._show("")
         self._names()
+
+    def _format(self) -> None:
+        if self.job:
+            self.app.batch.stop(self.job)
+            return
+        text = self.source.toPlainText()
+        self._show("")
+        if job := self.app.format_later(text):
+            self.job = job
+            self._progress(job)
+
+    def _progress(self, job) -> None:
+        if job is not self.job:
+            return
+        if not job.open:
+            self.job = None
+            if job.state == batch.DONE:
+                self._show("", job.blocks)
+        self.state.setText(progress(job))
+        self._buttons()
 
 
 class Bars(QWidget):
