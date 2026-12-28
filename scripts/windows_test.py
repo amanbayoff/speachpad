@@ -1305,9 +1305,13 @@ def texts() -> None:
     choose("Выберите файлы", str(long))
     check("the file is recognised", wait(lambda: says(main, "Готово"), 200, 0.5) is not None)
     click_shown(main, "Отформатировать")
-    title = "С форматированием"  # Of the list with the two texts, which is hidden until then, and of the text.
-    shown = lambda: any(w.window_text() == title and w.is_visible() for w in main.descendants())  # noqa: E731
-    check("the text of a file is formatted", wait(shown, 400, 0.5) is not None)
+
+    def formatted() -> bool:
+        """The button is there before, says «stop» meanwhile, comes back after a failure and goes after a success."""
+        buttons = [b.window_text().strip() for b in main.descendants(control_type="Button") if b.is_visible()]
+        return "Сохранить…" in buttons and not {"Отформатировать", "Остановить форматирование"} & {*buttons}
+
+    check("the text of a file is formatted", wait(formatted, 400, 0.5) is not None)
     picture("file-formatted")
     out = long.with_suffix(".txt")
     out.unlink(missing_ok=True)
