@@ -337,3 +337,23 @@ def test_an_update_restarts_with_the_same_arguments(monkeypatch, tmp_path):
     updates.restart(tmp_path, ["--handoff", "a"])
     command, environment = started[0]
     assert command[1:] == ["--updated", "--handoff", "a"] and "_PYI_APPLICATION_HOME_DIR" not in environment
+
+
+def test_the_hotkey_for_formatting_comes_through_the_background_program(app, qt, monkeypatch):  # noqa: F811
+    from speechpad.smart import service
+
+    monkeypatch.setattr(service, "ready", lambda: True)
+    asked = []
+    monkeypatch.setattr(app.formatter, "ask", lambda *request: asked.append(request))
+    app.change(smart_hotkey="Ctrl+Alt+F")
+    text = " ".join(["Bugun havo juda yaxshi bo'ldi."] * 6)
+    for slot, wanted in (("smart_hotkey", True), ("hotkey", False)):
+        other = Background(slot=slot, before=[b"P" + SOUND], after=[b"E"])
+        assert other.handoff.join()
+        app.take_over(other.handoff)
+        until(qt, lambda: app._jobs)
+        assert next(iter(app._jobs.values())).smart is wanted
+        app.engine.result.emit(len(app.engine.requests), text, 2.0, 0.1)
+        assert bool(asked) is wanted
+        app.cancel_formatting()
+        asked.clear()

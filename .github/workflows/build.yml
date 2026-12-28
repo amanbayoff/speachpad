@@ -168,6 +168,26 @@ jobs:
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad, speechpad-tray -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test the offline formatting without internet
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          python -c "from speechpad import packs; packs.install(packs.SMART)"
+          if ($LASTEXITCODE) { exit 1 }
+          python -c "import wave; w=wave.open('long.wav','wb'); w.setparams((1,2,16000,0,'NONE','')); from speechpad.engine.media import decode; import numpy as np; [w.writeframes((np.concatenate(list(decode(p)))*32767).astype(np.int16).tobytes()) for p in ('speechpad/assets/sample.ogg','tests/uzbek.ogg')]; w.writeframes(bytes(160000))"
+          $env:TEST_LONG_WAV = "$PWD\long.wav"
+          $engine = "$env:LOCALAPPDATA\SpeechPad\models\smart\speechpad-format.exe"
+          foreach ($exe in $env:EXE, $engine) { New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $exe -Action Block | Out-Null }
+          python scripts/windows_test.py $env:EXE smart
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
+          if ($code) { exit $code }
+          ./scripts/software_card.ps1
+          $env:GGML_VK_VISIBLE_DEVICES = "0"  # The engine passes over software cards by itself.
+          python scripts/windows_test.py $env:EXE smart-card
+          $code = $LASTEXITCODE
+          Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
+          exit $code
       - name: Test the background program that keeps the icon
         if: ${{ !cancelled() && env.EXE }}
         run: python scripts/windows_test.py $env:EXE tray

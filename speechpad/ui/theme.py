@@ -40,6 +40,7 @@ _ICONS = {
     "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
     "keyboard": "M3 6h18v12H3zM7 10h.1M11 10h.1M15 10h.1M8 14h8",
     "pen": "M4 20l1-4L16 5l3 3L8 19zM13 20h7",
+    "list": "M4 6h.1M4 12h.1M4 18h.1M8 6h12M8 12h12M8 18h8",
     "wave": "M3 11v2M7 8v8M11 4v16M15 8v8M19 10v4",
     "apps": "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     "spark": "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM18 16v4M16 18h4",

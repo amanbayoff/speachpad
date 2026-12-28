@@ -7,7 +7,14 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1] / "speechpad"
 _CYRILLIC = re.compile("[А-Яа-яЁё]")
 # Data about languages and spoken words, not texts of the interface.
-DATA = {"text/fillers.py", "text/snippets.py", "text/translit.py"}
+DATA = {
+    "smart/markup.py",
+    "smart/plan.py",
+    "smart/prompts.py",
+    "text/fillers.py",
+    "text/snippets.py",
+    "text/translit.py",
+}
 
 
 def _collect(node: ast.AST, texts: list[ast.Constant], templates: list[ast.JoinedStr]) -> None:

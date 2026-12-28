@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, features, wake, tray, measure, autostart, power-failure,
+Steps: first-start, offline-start, dictation, window, modes, features, wake, smart, smart-card, tray, measure, autostart, power-failure,
 update, setup-says <text> (with a setup as the program)
 """
 
@@ -25,8 +25,9 @@ from pywinauto import Desktop, mouse
 EXE = Path(sys.argv[1])
 TRAY = EXE.with_name("speechpad-tray.exe")
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
-VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50, "up": 0x26, "enter": 0x0D}
+VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50, "f": 0x46, "up": 0x26, "enter": 0x0D}
 USER = ctypes.windll.user32
+SMART_SECONDS = 25  # How long the dictations for the formatting are.
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
@@ -807,6 +808,158 @@ def wake() -> None:
     stop_all()
 
 
+def rich_clipboard() -> str:
+    """Return the HTML in the clipboard."""
+    import win32clipboard
+
+    kind = win32clipboard.RegisterClipboardFormat("HTML Format")
+    win32clipboard.OpenClipboard()
+    try:
+        data = win32clipboard.GetClipboardData(kind) if win32clipboard.IsClipboardFormatAvailable(kind) else b""
+    finally:
+        win32clipboard.CloseClipboard()
+    return data.decode("utf-8", "replace")
+
+
+def formatters() -> list[psutil.Process]:
+    """Return the processes with the formatting model."""
+    return [p for p in psutil.process_iter(["name"]) if p.info["name"] == "speechpad-format.exe"]
+
+
+def words(text: str) -> list[str]:
+    """Return the words without marks and capitals."""
+    return re.findall(r"\w+", text.lower())
+
+
+def log_text() -> str:
+    """Return the log of the program."""
+    return (DATA / "speechpad.log").read_text("utf-8")
+
+
+def smart() -> None:
+    """The offline formatting with the real model: the key, Esc, a crash, the clipboard, the small program."""
+    target = Target()
+    long = os.environ["TEST_LONG_WAV"]
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(
+        **common, hotkey_mode="toggle", smart_hotkey="Ctrl+Alt+F", smart_device="cpu",
+        smart_always=False, unload_minutes=15, restore_clipboard=True, escape_cancels=True,
+    )  # fmt: skip
+    start(SPEECHPAD_FAKE_MIC=long)
+    main = window()
+    click(main, "Настройки")
+    click(main, "Умное форматирование", "CheckBox")
+    check("the page of the settings", wait(lambda: says(main, "Модель форматирования"), 10) is not None)
+    time.sleep(1)
+    picture("smart-settings")
+    main.close()
+
+    def started() -> int:
+        return log_text().count("Formatting started")
+
+    def speak(key: str) -> None:
+        """Dictate. The sound of the test lasts longer than the recording."""
+        speak.before, speak.count = target.text(), started()
+        target.click()
+        target.field.mark_set("insert", "end")  # The click lands in the middle of what is there already.
+        hotkey(key)
+        target.until(lambda: False, SMART_SECONDS)
+        hotkey(key)
+
+    def formatting() -> bool:
+        return target.until(lambda: started() > speak.count, 40) >= 0
+
+    def typed(name: str, seconds: float = 150) -> str:
+        took = target.until(lambda: len(target.text()) > len(speak.before), seconds)
+        target.until(lambda: False, 1.5)
+        text = target.text()[len(speak.before) :]
+        check(name, took >= 0, f"{took:.1f} s: {text!r}")
+        return text
+
+    target.root.clipboard_clear()
+    target.root.clipboard_append("old clipboard")
+    speak("space")
+    plain = typed("the ordinary key types the plain text")
+    check("without a new line and without the model", "\n" not in plain and not formatters())
+    check("it is long enough to be formatted", len(plain.split()) >= 25, len(plain.split()))
+
+    speak("f")
+    check("the panel says that it is being formatted", formatting())
+    picture("smart-formatting")
+    done = typed("the key for formatting types the formatted text")
+    check("with the same words", words(plain) == words(done)[-len(words(plain)) :], repr(done))
+    check("in paragraphs or lists and without signs", "\n" in done and "#" not in done and "**" not in done)
+    check("the text was typed once", target.text() == plain + done)
+    check("the clipboard is given back", target.root.clipboard_get() == "old clipboard")
+    own = formatters()
+    check("one process holds the model", len(own) == 1)
+    use = own[0].memory_info()
+    own[0].cpu_percent()
+    load = busy(own, 10)
+    say(f"MEASURE formatting idle_cpu_pct={load} rss_mib={use.rss / 2**20:.0f} private_mib={use.private / 2**20:.0f}")
+    check("which rests when there is nothing to do", load == 0)
+
+    speak("f")
+    formatting()
+    press("esc")
+    release("esc")
+    check("Esc types the plain text at once", typed("Esc in the middle", 5) == plain)
+
+    speak("f")
+    formatting()
+    target.until(lambda: False, 1)
+    for process in formatters():
+        process.kill()
+    check("a crash of the model types the plain text", typed("a crash in the middle", 150) == plain)
+    speak("f")
+    check("and the next text is formatted again", "\n" in typed("after the crash"))
+
+    speak("f")
+    formatting()
+    for process in program_processes():
+        process.kill()
+    check("the model never stays alone", wait(lambda: not formatters(), 10) is not None)
+
+    settings(restore_clipboard=False, smart_always=True, unload_minutes=5)
+    start(SPEECHPAD_FAKE_MIC=long, SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
+    window().close()
+    speak("space")
+    done = typed("«always»: the ordinary key formats too")
+    page = rich_clipboard()
+    say(page[:1500])
+    check("the clipboard has HTML", "<p>" in page or "<li>" in page)
+    check("and the plain text", target.root.clipboard_get().strip() == done.strip())
+    settled = lambda: trays() and not program_processes() and not formatters()  # noqa: E731
+    check("everything leaves the memory", target.until(settled, 60) >= 0)
+    speak("f")
+    check("the key works from the small program", "\n" in typed("through the small program", 200))
+    check("it was handed over by the small program", "Taken over from" in log_text())
+    stop_all()
+    check("nothing is left", wait(lambda: not formatters(), 10) is not None)
+    settings(restore_clipboard=True, smart_always=False, smart_hotkey="", unload_minutes=15)
+    target.root.destroy()
+
+
+def smart_card() -> None:
+    """A real Vulkan driver without a real card: it is slow, so either it finishes or the processor takes over."""
+    target = Target()
+    settings(smart_hotkey="Ctrl+Alt+F", smart_device="gpu", wizard_done=True, check_updates=False)
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_LONG_WAV"])
+    window().close()
+    target.click()
+    hotkey("f")
+    target.until(lambda: False, SMART_SECONDS)
+    hotkey("f")
+    took = target.until(target.text, 420)
+    check("a text comes with the software video card", took > 0, f"{took:.1f} s: {target.text()!r}")
+    log = log_text()
+    check("the video card was found and tried", "llvmpipe" in log, [x for x in log.splitlines() if "ormatting" in x])
+    check("and the text is formatted", "\n" in target.text())
+    settings(smart_hotkey="", smart_device="auto")
+    target.root.destroy()
+    stop_all()
+
+
 def trays() -> list[psutil.Process]:
     """Return the processes of the background program."""
     return [p for p in psutil.process_iter(["name"]) if p.info["name"] == TRAY.name]
@@ -1101,6 +1254,8 @@ say(
     "modes": modes,
     "features": features,
     "wake": wake,
+    "smart": smart,
+    "smart-card": smart_card,
     "tray": tray,
     "measure": measure,
     "autostart": autostart,

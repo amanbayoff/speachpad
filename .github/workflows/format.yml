@@ -1,0 +1,111 @@
+# Builds the engine of the offline formatting (formatter/) for Windows, tests it with the real model on the processor and
+# on a software video card, and puts it next to the models. Programs check its checksum, so a published file never
+# changes: a new build gets a new number.
+name: format
+on:
+  push:
+    branches: ["claude/**", main]
+    paths: [".github/workflows/format.yml", "formatter/**", scripts/make_format_model.py]
+permissions:
+  contents: write
+concurrency:
+  group: format-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: "1"
+  GH_TOKEN: ${{ github.token }}
+  NUMBER: "1"
+  LLAMA_URL: https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/llama_cpp_python-0.3.38.tar.gz
+  LLAMA_SHA256: 0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f
+  VULKAN: 1.4.357.0
+  MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf
+  MODEL: format-qwen3.5-2b-1.gguf
+  MODEL_SHA256: b422670eb338ddcf188c351470c5aac70a1299ef46b9b401a7b44be6c9bc1ea4
+  SUBJECT: ${{ github.event.head_commit.message }}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Sources of llama.cpp
+        run: |
+          # The PyPI package llama-cpp-python 0.3.38 carries llama.cpp f5e6915c28f10330885fcb9243a93ae98d3115ab.
+          curl.exe -sSfL -o llama.tar.gz $env:LLAMA_URL
+          if ((Get-FileHash llama.tar.gz).Hash -ne $env:LLAMA_SHA256) { throw "Another file" }
+          mkdir src | Out-Null
+          tar -xzf llama.tar.gz -C src --strip-components=1
+          if ($LASTEXITCODE) { exit 1 }
+          Test-Path C:\Windows\System32\vulkan-1.dll
+      - name: Vulkan SDK
+        run: |
+          curl.exe -sSfL -o sdk.exe "https://sdk.lunarg.com/sdk/download/$env:VULKAN/windows/vulkansdk-windows-X64-$env:VULKAN.exe"
+          "SDK {0}" -f (Get-FileHash sdk.exe).Hash
+          $signed = Get-AuthenticodeSignature sdk.exe
+          if ($signed.Status -ne "Valid" -or $signed.SignerCertificate.Subject -notmatch "LunarG") { throw "Not signed by LunarG" }
+          Start-Process .\sdk.exe "--accept-licenses --default-answer --confirm-command install" -Wait
+          "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\$env:VULKAN\bin" >> $env:GITHUB_PATH
+          Test-Path C:\Windows\System32\vulkan-1.dll
+      - name: Build
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $llama = "$PWD\src\vendor\llama.cpp".Replace("\", "/")
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S formatter -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA=$llama && cmake --build build --target package"
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir pack | Out-Null
+          Copy-Item build/bin/*.exe, build/bin/*.dll pack
+          $redist = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Sort-Object FullName | Select-Object -Last 1
+          foreach ($name in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") { Copy-Item "$redist\$name" pack }
+          Copy-Item formatter/LICENSES.txt pack
+          Get-ChildItem pack | % { "{0,10:N0} {1}" -f $_.Length, $_.Name }
+          Compress-Archive pack/* "speechpad-format-win-x64-$env:NUMBER.zip"
+          Get-Item *.zip | % { "ZIP {0} {1} {2}" -f $_.Name, $_.Length, (Get-FileHash $_).Hash.ToLower() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speechpad-format
+          path: speechpad-format-win-x64-*.zip
+          compression-level: 0
+      - name: Test on the processor
+        run: |
+          pip install -q pyside6-essentials psutil
+          curl.exe -sSfL -o whole.gguf $env:MODEL_URL
+          pip install -q ./src/vendor/llama.cpp/gguf-py
+          python scripts/make_format_model.py whole.gguf model.gguf
+          if ((Get-FileHash model.gguf).Hash -ne $env:MODEL_SHA256) { throw "Another model" }
+          Remove-Item whole.gguf
+          "MODEL {0} {1}" -f (Get-Item model.gguf).Length, (Get-FileHash model.gguf).Hash.ToLower()
+          $env:PATH = "C:\Windows\System32"  # Nothing of the developer tools may help it.
+          # A folder with letters of another alphabet, like the name of a person in Windows.
+          mkdir "проба ўзбек" | Out-Null
+          Copy-Item pack/* "проба ўзбек"; Move-Item model.gguf "проба ўзбек/model.gguf"
+          & ".\проба ўзбек\speechpad-format.exe" --devices
+          & "$env:pythonLocation\python.exe" scripts/format_bench.py "проба ўзбек/speechpad-format.exe" "проба ўзбек/model.gguf" --part dev --ids uz-01,uz-04,kk-02,ru-01
+          if ($LASTEXITCODE) { exit 1 }
+          # A longer text in each language, for the speed.
+          & "$env:pythonLocation\python.exe" scripts/format_bench.py "проба ўзбек/speechpad-format.exe" "проба ўзбек/model.gguf" --part final --ids uz-38,kk-38,ru-38
+          if ($LASTEXITCODE) { exit 1 }
+          Move-Item "проба ўзбек/model.gguf" model.gguf
+      - name: Test on a software video card
+        run: |
+          ./scripts/software_card.ps1
+          $env:GGML_VK_VISIBLE_DEVICES = "0"  # The engine passes over software cards by itself.
+          & .\pack\speechpad-format.exe --devices
+          python scripts/format_bench.py pack/speechpad-format.exe model.gguf --part dev --ids uz-01,ru-01 --style keep --device Vulkan0 --patience 20
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Publish
+        if: contains(github.event.head_commit.message, '[publish engine]')
+        run: |
+          $have = gh release view models-v1 --json assets --jq '.assets[].name'
+          Rename-Item model.gguf $env:MODEL
+          foreach ($file in "speechpad-format-win-x64-$env:NUMBER.zip", $env:MODEL) {
+            if ($have -contains $file) { "$file is there already"; continue }
+            gh release upload models-v1 $file
+            if ($LASTEXITCODE) { exit 1 }
+          }

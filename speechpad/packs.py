@@ -209,7 +209,49 @@ WAKE = Pack(
     ),
     folder="wake",
 )
-PACKS = {p.key: p for p in (BASE, LITE, GPU, WAKE)}
+# The offline formatting: Qwen3.5-2B of Alibaba Cloud (Apache 2.0), made smaller by scripts/make_format_model.py, and the engine built by .github/workflows/format.yml
+# from llama.cpp (MIT). Both work on the processor and on a video card.
+SMART = Pack(
+    "smart",
+    "1",
+    "Модель форматирования",
+    (
+        Item(
+            "format-qwen3.5-2b-1.gguf",
+            1096198208,
+            "b422670eb338ddcf188c351470c5aac70a1299ef46b9b401a7b44be6c9bc1ea4",
+            (f"{_GH}format-qwen3.5-2b-1.gguf",),
+        ),
+        Item(
+            "speechpad-format-win-x64-1.zip",
+            19522969,
+            "8290dc9bac9dc311eacccba23a5deb9b0af7928024cd7c51e7be00062931f529",
+            (f"{_GH}speechpad-format-win-x64-1.zip",),
+            (
+                "LICENSES.txt",
+                "format-vulkan.dll",
+                "ggml-base.dll",
+                "ggml-cpu-alderlake.dll",
+                "ggml-cpu-cannonlake.dll",
+                "ggml-cpu-cascadelake.dll",
+                "ggml-cpu-haswell.dll",
+                "ggml-cpu-icelake.dll",
+                "ggml-cpu-sandybridge.dll",
+                "ggml-cpu-skylakex.dll",
+                "ggml-cpu-sse42.dll",
+                "ggml-cpu-x64.dll",
+                "ggml.dll",
+                "llama.dll",
+                "msvcp140.dll",
+                "speechpad-format.exe",
+                "vcruntime140.dll",
+                "vcruntime140_1.dll",
+            ),
+        ),
+    ),
+    folder="smart",
+)
+PACKS = {p.key: p for p in (BASE, LITE, GPU, WAKE, SMART)}
 
 
 def _unpacked_folder(pack: Pack) -> Path:
@@ -218,7 +260,7 @@ def _unpacked_folder(pack: Pack) -> Path:
 
 def _members(pack: Pack) -> list[Path]:
     """Return where the files taken from archives are."""
-    return [_unpacked_folder(pack) / m.rsplit("/", 1)[1] for i in pack.items for m in i.members]
+    return [_unpacked_folder(pack) / m.rsplit("/", 1)[-1] for i in pack.items for m in i.members]
 
 
 FRESH_SECONDS = 5.0  # After that a file somebody else deleted is noticed.
@@ -279,7 +321,7 @@ def remove(pack: Pack) -> None:
             continue
         for name in (item.name, item.name + ".part", item.name + ".mapped"):  # The last one: engine/mapped.py.
             (folder / name).unlink(missing_ok=True)
-    if pack is GPU or pack is WAKE:
+    if pack in (GPU, WAKE, SMART):
         shutil.rmtree(_unpacked_folder(pack), ignore_errors=True)
 
 
@@ -326,12 +368,12 @@ def _unpack(archive: Path, members: tuple[str, ...], target: Path) -> None:
                 source = tar.extractfile(member)  # Reads the content; links are never followed to the disk.
                 if source is None:
                     raise net.DownloadError(tr("Файл повреждён при загрузке"))
-                with source, (target / member.rsplit("/", 1)[1]).open("wb") as file:
+                with source, (target / member.rsplit("/", 1)[-1]).open("wb") as file:
                     shutil.copyfileobj(source, file, 1 << 20)
         return
     with zipfile.ZipFile(archive) as wheel:
         for member in members:
-            with wheel.open(member) as source, (target / member.rsplit("/", 1)[1]).open("wb") as file:
+            with wheel.open(member) as source, (target / member.rsplit("/", 1)[-1]).open("wb") as file:
                 shutil.copyfileobj(source, file, 1 << 20)
 
 

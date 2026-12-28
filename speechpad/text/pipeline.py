@@ -19,6 +19,7 @@ class Result:
     action: str | None
     words: int
     saved: bool = False  # The text of a snippet.
+    source: str = ""  # The same text before the Uzbek alphabet was chosen: the offline formatting works with it.
 
 
 def _corrected(text: str, settings: dict, lang: str) -> str:
@@ -45,7 +46,8 @@ def finish(raw_text: str, settings: dict, clipboard: Callable[[], str] = str) ->
     if settings["commands_enabled"]:
         text, action = apply_commands(text, settings["commands"], settings["command_languages"], e2e)
     words = len(text.split())
-    return Result(uzbek(text, settings["uz_alphabet"]) if lang == "uz" else text, lang, action, words)
+    written = uzbek(text, settings["uz_alphabet"]) if lang == "uz" else text
+    return Result(written, lang, action, words, source=text)
 
 
 def plain(raw_text: str, settings: dict) -> str:
