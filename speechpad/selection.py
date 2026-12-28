@@ -245,8 +245,9 @@ class Selection(QObject):
                     most=ready.MOST,
                 )
             )
-        self._number, self.formatting = app.format_text(text), True
-        app.formatting_changed()
+        self.formatting = True
+        app.formatting_changed()  # Esc works from the first moment, and the work in the background makes room.
+        self._number = app.format_text(text)
         outcome, why = yield _WAIT
         if why == "cancelled":
             raise Refused(tr("Форматирование отменено, текст не изменён"))
