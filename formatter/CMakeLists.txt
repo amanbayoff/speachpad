@@ -33,3 +33,11 @@ if(WIN32)
         target_compile_options(speechpad-format PRIVATE /utf-8)
     endif()
 endif()
+
+# Everything the program needs, in one folder.
+add_custom_target(package DEPENDS speechpad-format)
+if(TARGET ggml-vulkan)
+    add_dependencies(package ggml-vulkan)
+    # It is loaded by this name and only when a video card is wanted.
+    set_target_properties(ggml-vulkan PROPERTIES PREFIX "" OUTPUT_NAME "format-vulkan")
+endif()

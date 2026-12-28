@@ -140,6 +140,11 @@ class Writer {
         if (guided) guide.rules = rules(request["rules"]);
         // The text of the person never becomes a control token, whatever is in it.
         std::vector<llama_token> fixed = tokens(request.at("before").get<std::string>(), true);
+        if (request.value("warm", false)) {  // Only the instruction, before the person has finished speaking.
+            if (fixed.size() >= llama_n_ctx(ctx)) throw Problem{"long"};
+            begin(fixed);
+            return {{"seconds", since(started)}};
+        }
         std::vector<llama_token> rest = tokens(request.at("text").get<std::string>(), false);
         std::vector<llama_token> after = tokens(request.at("after").get<std::string>(), true);
         rest.insert(rest.end(), after.begin(), after.end());
@@ -333,15 +338,15 @@ static int run(int argc, char ** argv) {
         if (name == "--context") context = std::max(512, std::atoi(value.c_str()));
     }
     llama_log_set(quiet, nullptr);
-    // Only from the folder of this program. The part for video cards lies in a folder of its own, so the processor
-    // mode does not even look at their drivers.
+    // Only from the folder of this program. The part for video cards has a name that is not found by itself, so the
+    // processor mode does not even look at their drivers.
     std::string home = folder();
     ggml_backend_load_all_from_path(home.c_str());
     if (list || device != "cpu") {
 #ifdef _WIN32
-        ggml_backend_load((home + "\\vulkan\\ggml-vulkan.dll").c_str());
+        ggml_backend_load((home + "\\format-vulkan.dll").c_str());
 #else
-        ggml_backend_load((home + "/vulkan/libggml-vulkan.so").c_str());
+        ggml_backend_load((home + "/format-vulkan.so").c_str());
 #endif
     }
     if (list) {

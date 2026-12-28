@@ -99,12 +99,12 @@ def choose(wish: str, cards: list[Device], reserved: int = 0) -> Device:
     Args:
         wish: `auto`, `cpu` or `gpu`.
         cards: What `devices` returned.
-        reserved: Video memory that speech recognition still needs: it goes first.
+        reserved: Video memory that speech recognition still needs: it goes first. It works only on NVIDIA cards.
 
     """
     if wish == "cpu":
         return CPU
-    fits = [d for d in cards if d.free >= MODEL_VRAM + reserved]
+    fits = [d for d in cards if d.free >= MODEL_VRAM + (reserved if "nvidia" in d.name.lower() else 0)]
     own = [d for d in fits if d.kind == "gpu"]
     # A video card inside the processor is seldom faster than the processor, so only a person chooses it.
     pool = own or (fits if wish == "gpu" else [])
@@ -220,6 +220,12 @@ class Writer:
         if answer.get("event") != "done" or not isinstance(answer.get("text"), str):
             raise Failure(str(answer.get("why", "answer")))
         return answer
+
+    def warm(self, lang: str, style: str, stop: threading.Event | None = None) -> None:
+        """Let the model read its instruction before there is a text. Raises `Failure`."""
+        number = next(self._ids)
+        self._send({"id": number, "warm": True, "before": prompts.before(style, lang)})
+        self._wait(LOAD_SECONDS, stop, number)
 
     def close(self) -> None:
         """End the process."""

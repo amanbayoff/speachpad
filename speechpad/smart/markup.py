@@ -112,7 +112,9 @@ def _written(plan: Plan, line: Line, names: set[str], drop_and: bool, capitals: 
     if drop_and and line.item and len(words) > 1 and simple(plan.words[words[0][0]], plan.kind) in _AND:
         words = words[1:]
     joined = False
-    for i, after in words:
+    for number, (i, after) in enumerate(words):
+        if number + 1 < len(words):
+            after = plan.comma(i, words[number + 1][0], after)
         # In a text without marks the names have no capitals either, so there the model may put them.
         word = _word(plan, i, first or (capitals and i in line.capitals), names)
         out.append(word if joined or not out else f" {word}")
