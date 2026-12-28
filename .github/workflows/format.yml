@@ -55,7 +55,7 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $llama = "$PWD\src\vendor\llama.cpp".Replace("\", "/")
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S formatter -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$llama/cmake/x64-windows-llvm.cmake -DLLAMA=$llama && cmake --build build --target package"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S formatter -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA=$llama && cmake --build build --target package"
           if ($LASTEXITCODE) { exit 1 }
           mkdir pack | Out-Null
           Copy-Item build/bin/*.exe, build/bin/*.dll pack
