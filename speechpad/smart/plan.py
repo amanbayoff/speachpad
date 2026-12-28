@@ -213,6 +213,8 @@ class Plan:
     dashes: list[int] = field(default_factory=list)  # A dash stands before these words.
     titled: bool = False  # Whether the text gets a title.
     marks: dict[int, str] = field(default_factory=dict)  # The punctuation before these words.
+    own: dict[int, str] | None = None  # All that a person has written after each word, when the text was not dictated.
+    heads: dict[int, str] = field(default_factory=dict)  # And before it.
 
     @property
     def lang(self) -> str:
@@ -327,9 +329,10 @@ def negative(word: str, kind: str) -> bool:
     return word in _FIRM.get(lang, set()) or bool(lang in _NEGATIVE and _NEGATIVE[lang].fullmatch(word))
 
 
-def make(text: str, lang: str) -> Plan:
-    """Read a text. Lines in it are kept: the person asked for them."""
-    plan = Plan(text, language(lang, text))
+def make(text: str, lang: str, written: bool = False) -> Plan:
+    """Read a text. Lines in it are kept: the person asked for them. `written` means that its marks are kept as well."""
+    plan = Plan(text, language(lang, text), own={} if written else None)
+    before = ""  # Marks without a word at the beginning.
     begins = True  # A capital letter at the beginning of a sentence says nothing about names.
     mark = ""
     for number, line in enumerate(text.split("\n")):
@@ -339,8 +342,15 @@ def make(text: str, lang: str) -> Plan:
             if not word:
                 if token in _DASHES:
                     plan.dashes.append(len(plan.words))
+                if written and plan.words:
+                    plan.own[len(plan.words) - 1] += f" {token}"
+                else:
+                    before += f"{token} "
                 continue
             i = len(plan.words)
+            if written:
+                at = token.index(word)
+                plan.heads[i], plan.own[i], before = before + token[:at], token[at + len(word) :], ""
             if mark and i:
                 plan.marks[i] = mark
             if first and number and i:

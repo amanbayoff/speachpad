@@ -4,6 +4,7 @@ Whatever goes wrong, `done` always comes, and then the caller inserts the plain 
 the end: the same text is done once more by the processor.
 """
 
+import itertools
 import logging
 import os
 import queue
@@ -19,6 +20,7 @@ from speechpad import packs
 from speechpad.i18n import tr
 from speechpad.paths import models_folder
 from speechpad.smart import engine, prompts
+from speechpad.smart import ready as ready_text
 from speechpad.smart.engine import CPU, Device, Failure, Outcome, Writer
 
 log = logging.getLogger(__name__)
@@ -73,6 +75,8 @@ class _Request:
     style: str = prompts.KEEP
     wish: str = "auto"
     reserved: int = 0
+    written: bool = False
+    title: bool = True
     stop: threading.Event = field(default_factory=threading.Event)
 
 
@@ -92,6 +96,7 @@ class Formatter(QObject):
         self._requests: queue.SimpleQueue = queue.SimpleQueue()
         self._open: dict[int, _Request] = {}
         self._lock = threading.Lock()
+        self._numbers = itertools.count(-1, -1)
         self._thread: threading.Thread | None = None
         self._writer: Writer | None = None
         self._loaded_for = ""
@@ -117,7 +122,21 @@ class Formatter(QObject):
             self._thread = threading.Thread(target=self._work, daemon=True, name="formatter")
             self._thread.start()
 
-    def ask(self, number: int, text: str, lang: str, style: str, wish: str, reserved: int = 0) -> None:
+    def new_number(self) -> int:
+        """Return a number for a text that was not dictated just now: a dictation has a positive one."""
+        return next(self._numbers)
+
+    def ask(
+        self,
+        number: int,
+        text: str,
+        lang: str,
+        style: str,
+        wish: str,
+        reserved: int = 0,
+        written: bool = False,
+        title: bool = True,
+    ) -> None:
         """Format a text. The answer comes with the signal `done`.
 
         Args:
@@ -127,9 +146,11 @@ class Formatter(QObject):
             style: `keep` or `rewrite`.
             wish: `auto`, `cpu` or `gpu`.
             reserved: Video memory that must stay free for speech recognition.
+            written: Whether somebody has written the text: then its lines, lists and marks stay.
+            title: Whether the text may get a title.
 
         """
-        request = _Request("text", number, text, lang, style, wish, reserved)
+        request = _Request("text", number, text, lang, style, wish, reserved, written, title)
         with self._lock:
             self._open[number] = request
             warming = self._warming  # The thread sets it to `None` when it is ready.
@@ -143,12 +164,13 @@ class Formatter(QObject):
             self._warming = _Request("warm", lang=lang, style=style, wish=wish, reserved=reserved)
             self._put(self._warming)
 
-    def cancel(self) -> None:
-        """Stop everything that is going on or waits."""
+    def cancel(self, numbers: set[int] | None = None) -> None:
+        """Stop these texts, or everything that is going on or waits."""
         with self._lock:
-            for request in self._open.values():
-                request.stop.set()
-            if warming := self._warming:
+            for number, request in self._open.items():
+                if numbers is None or number in numbers:
+                    request.stop.set()
+            if numbers is None and (warming := self._warming):
                 warming.stop.set()
 
     def unload(self, wait: bool = False) -> None:
@@ -234,7 +256,10 @@ class Formatter(QObject):
             try:
                 writer = self._get_writer(request, gpu)
                 device = writer.device
-                outcome = engine.write(writer, request.text, request.lang, request.style, request.stop)
+                if request.written:
+                    outcome = ready_text.write(writer, request.text, request.lang, request.stop, request.title)
+                else:
+                    outcome = engine.write(writer, request.text, request.lang, request.style, request.stop)
             except Failure as failure:
                 if self._writer and not self._writer.alive:
                     self._drop()

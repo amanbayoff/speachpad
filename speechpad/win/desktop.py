@@ -11,13 +11,23 @@ from PySide6.QtGui import QGuiApplication
 
 log = logging.getLogger(__name__)
 WINDOWS = sys.platform == "win32"
-_VK_BACK, _VK_SHIFT, _VK_CONTROL, _VK_V, _VK_Z = 0x08, 0x10, 0x11, 0x56, 0x5A
-_KEY_UP = 2
+_VK_BACK, _VK_SHIFT, _VK_CONTROL, _VK_C, _VK_V, _VK_Z, _VK_LEFT = 0x08, 0x10, 0x11, 0x43, 0x56, 0x5A, 0x25
+_KEY_UP, _EXTENDED = 2, 1
 _MODIFIERS = (0x10, 0x11, 0x12, 0x5B, 0x5C)
-# Tells clipboard managers and the Windows clipboard history to leave our text alone.
 _BACKUP_SECONDS = 0.4  # For all formats of the clipboard together.
 _KEEP = ("text/plain", "text/html", "text/uri-list", "text/rtf", "Rich Text Format", "Preferred DropEffect")
+# Tells clipboard managers and the Windows clipboard history to leave our text alone.
 _PRIVATE = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
+# Here Ctrl+C stops the running program instead of copying.
+_TERMINAL_CLASSES = {
+    "consolewindowclass", "pseudoconsolewindow", "cascadia_hosting_window_class", "mintty", "putty", "kitty",
+    "virtualconsoleclass", "org.wezfurlong.wezterm",
+}  # fmt: skip
+_TERMINALS = {
+    "windowsterminal", "windowsterminalpreview", "cmd", "powershell", "powershell_ise", "pwsh", "conhost",
+    "openconsole", "mintty", "putty", "kitty", "alacritty", "wezterm-gui", "conemu", "conemu64", "tabby", "hyper",
+    "warp", "rio", "termius", "mobaxterm", "securecrt", "xshell", "wsl", "bash", "ubuntu", "far", "cmder",
+}  # fmt: skip
 
 
 class _Keyboard(ctypes.Structure):
@@ -83,6 +93,33 @@ def program(window: int) -> str:
     return name
 
 
+def is_terminal(window: int) -> bool:
+    """Whether a window is a console or another program where Ctrl+C means "stop"."""
+    if not WINDOWS or not window:
+        return False
+    name = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(wintypes.HWND(window), name, 256)
+    return name.value.lower() in _TERMINAL_CLASSES or program(window).removesuffix(".exe") in _TERMINALS
+
+
+class _Focus(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        *((name, wintypes.HWND) for name in ("active", "focus", "capture", "menu", "moving", "caret")),
+        ("rect", wintypes.RECT),
+    ]
+
+
+def focus(window: int) -> int:
+    """Return the field of a window that takes the keys, or 0 when Windows does not know it."""
+    if not WINDOWS or not window:
+        return 0
+    thread = ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(window), None)
+    info = _Focus(size=ctypes.sizeof(_Focus))
+    return (info.focus or 0) if ctypes.windll.user32.GetGUIThreadInfo(thread, ctypes.byref(info)) else 0
+
+
 def open_programs() -> list[str]:
     """Return the file names of the programs that have a window now."""
     if not WINDOWS:
@@ -122,17 +159,44 @@ def activate(window: int) -> bool:
     return False
 
 
-def _wait_for_free_keys() -> None:
-    """A held Ctrl or Win would turn our keys into another shortcut."""
-    state = ctypes.windll.user32.GetAsyncKeyState
-    for _ in range(100):
-        if not any(state(vk) & 0x8000 for vk in _MODIFIERS):
-            return
-        time.sleep(0.01)
+def keys_are_free() -> bool:
+    """Whether no key like Ctrl is held: it would turn our keys into another shortcut."""
+    return not WINDOWS or not any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MODIFIERS)
+
+
+def free_keys() -> None:
+    """Let the programs believe that the keys like Ctrl are up."""
     _press(*((vk, _KEY_UP) for vk in _MODIFIERS))
 
 
-def _clipboard_answers() -> bool:
+def _wait_for_free_keys() -> None:
+    for _ in range(100):
+        if keys_are_free():
+            return
+        time.sleep(0.01)
+    free_keys()
+
+
+def clipboard_number() -> int:
+    """Return a number that changes with every new content of the clipboard."""
+    return ctypes.windll.user32.GetClipboardSequenceNumber() if WINDOWS else 0
+
+
+def press_copy() -> bool:
+    """Press Ctrl+C. The keys like Ctrl must be free."""
+    return WINDOWS and _press((_VK_CONTROL, 0), (_VK_C, 0), (_VK_C, _KEY_UP), (_VK_CONTROL, _KEY_UP))
+
+
+def select_back(count: int) -> None:
+    """Select so many characters before the cursor. The keys like Ctrl must be free."""
+    if not WINDOWS:
+        return
+    for start in range(0, count, 100):
+        steps = [(_VK_LEFT, _EXTENDED), (_VK_LEFT, _EXTENDED | _KEY_UP)] * min(100, count - start)
+        _press((_VK_SHIFT, 0), *steps, (_VK_SHIFT, _KEY_UP))
+
+
+def clipboard_answers() -> bool:
     """Whether the program that owns the clipboard is alive. Reading waits for it without any limit."""
     if not WINDOWS:
         return True
@@ -147,7 +211,7 @@ def _clipboard_answers() -> bool:
 
 def clipboard_text() -> str:
     """Return the text of the clipboard, or nothing when its owner hangs."""
-    return QGuiApplication.clipboard().text() if _clipboard_answers() else ""
+    return QGuiApplication.clipboard().text() if clipboard_answers() else ""
 
 
 def backup(old: QMimeData | None) -> QMimeData:
@@ -162,6 +226,38 @@ def backup(old: QMimeData | None) -> QMimeData:
     if not saved.formats() and old and old.hasImage():
         saved.setImageData(old.imageData())
     return saved
+
+
+class _Loan:
+    """What the clipboard held before we needed it."""
+
+    def __init__(self, saved: QMimeData, text: str):
+        self.saved, self.text = saved, text
+
+
+_loan: _Loan | None = None  # Until it is given back.
+
+
+def borrow() -> QMimeData:
+    """Return a copy of what the person has in the clipboard, also a moment after `insert` when our text is there."""
+    global _loan
+    saved = _loan.saved if lent() else backup(QGuiApplication.clipboard().mimeData())
+    _loan = None
+    return saved
+
+
+def lent() -> bool:
+    """Whether the clipboard still holds our text and not that of the person."""
+    clipboard = QGuiApplication.clipboard()
+    return _loan is not None and clipboard.ownsClipboard() and clipboard.text() == _loan.text
+
+
+def give_back(saved: QMimeData) -> None:
+    """Put the content of the person into the clipboard again."""
+    if saved.formats():
+        QGuiApplication.clipboard().setMimeData(saved)
+    else:
+        QGuiApplication.clipboard().clear()
 
 
 def _type_keys(text: str) -> bool:
@@ -188,37 +284,46 @@ def rich(text: str, html: str = "") -> QMimeData:
     return data
 
 
-def insert(text: str, with_shift: bool = False, give_back: bool = True, html: str = "") -> bool:
-    """Paste text where the cursor is with Ctrl+V or Ctrl+Shift+V, and give the clipboard back afterwards."""
+def insert(
+    text: str, with_shift: bool = False, give_back: bool = True, html: str = "", saved: QMimeData | None = None
+) -> bool:
+    """Paste text where the cursor is with Ctrl+V or Ctrl+Shift+V, and give the clipboard back afterwards.
+
+    `saved` is what the clipboard held before something of ours was put there.
+    """
+    global _loan
     if not WINDOWS:
         return False
     clipboard = QGuiApplication.clipboard()
-    answers = _clipboard_answers()
+    answers = clipboard_answers()
     if not answers:
         log.warning("The program that owns the clipboard does not answer")
         if "\n" not in text:  # A typed Enter would send a message in a chat.
             _wait_for_free_keys()
             return _type_keys(text)
-    give_back = give_back and answers
-    saved = backup(clipboard.mimeData()) if give_back else QMimeData()
+    loan = None
+    if give_back and (answers or saved):
+        loan = _Loan(saved or borrow(), text)
     data = rich(text, html)
     for name in _PRIVATE:
         data.setData(f'application/x-qt-windows-mime;value="{name}"', QByteArray(b"\0\0\0\0"))
     clipboard.setMimeData(data)
+    _loan = loan
     _wait_for_free_keys()
     keys = [_VK_CONTROL, _VK_SHIFT, _VK_V] if with_shift else [_VK_CONTROL, _VK_V]
     sent = _press(*((vk, 0) for vk in keys), *((vk, _KEY_UP) for vk in reversed(keys)))
-
-    def restore() -> None:
-        if clipboard.ownsClipboard() and clipboard.text() == text:  # Something newer in the clipboard stays.
-            if saved.formats():
-                clipboard.setMimeData(saved)
-            else:
-                clipboard.clear()
-
-    if sent and give_back:  # Slow programs read the clipboard a moment after Ctrl+V.
-        QTimer.singleShot(800, restore)
+    if sent and loan:  # Slow programs read the clipboard a moment after Ctrl+V.
+        QTimer.singleShot(800, lambda: _return(loan))
     return sent
+
+
+def _return(loan: _Loan) -> None:
+    global _loan
+    if _loan is not loan:  # Somebody else has borrowed the clipboard meanwhile and gives everything back.
+        return
+    ours, _loan = lent(), None
+    if ours:  # Something newer in the clipboard stays.
+        give_back(loan.saved)
 
 
 def erase(count: int) -> bool:
