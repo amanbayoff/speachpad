@@ -912,6 +912,8 @@ class App(QObject):
             self.batch.stop(job)
         self.last.at, self.last.row = None, 0
         self._show_last("", [], "")
+        self.lessons = []
+        self.lesson_changed.emit()
         self.history_changed.emit()
         self.status_changed.emit()
         if left:

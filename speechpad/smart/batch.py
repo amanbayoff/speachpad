@@ -83,10 +83,9 @@ class Batch(QObject):
     def stop(self, job: Job | None) -> None:
         """Forget a text."""
         if job in self._jobs:
-            first = job is self._jobs[0]
-            self._end(job, STOPPED, "cancelled")
-            if first:
+            if job is self._jobs[0]:
                 self._interrupt()
+            self._end(job, STOPPED, "cancelled")
             self._go()
 
     def stop_all(self) -> None:

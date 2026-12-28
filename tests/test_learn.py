@@ -111,8 +111,10 @@ def test_a_new_text_does_not_eat_the_correction(app, page, save):  # noqa: F811
     if save:
         assert "Karimov" in app.history.get(row)["text"]
     edit(page, "gap", "xabar")
+    app.learn(SAID, SAID.replace("Karimof", "Karimov"), "uz")
+    assert not page.bar.isHidden()
     app.clear_history()
-    assert page.text.toPlainText() == "" and page.text.isReadOnly() and not app.history.search()
+    assert page.bar.isHidden() and page.text.toPlainText() == "" and page.text.isReadOnly() and not app.history.search()
 
 
 def test_the_copy_is_the_corrected_text(app, page):  # noqa: F811
