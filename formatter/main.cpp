@@ -172,8 +172,7 @@ class Writer {
             if (guided) {
                 guide.feed(state, pieces[token]);
                 std::string forced = guide.rest(state);
-                if (!forced.empty()) {
-                    guide.feed(state, forced);
+                if (!forced.empty() && guide.feed(state, forced)) {
                     text += forced;
                     for (llama_token t : tokens(forced, false)) next.push_back(t);
                 }

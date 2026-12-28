@@ -230,7 +230,8 @@ class Guide {
         } else {
             s.word = Text(1, fold(c));
             s.mark = 0;
-            if (match(s, s.word, false) == NONE) return false;
+            size_t i = match(s, s.word, false);
+            if (i == NONE || (s.in_bold && !can_close(i, s.words))) return false;
         }
         s.words++;
         s.total++;
@@ -290,6 +291,7 @@ class Guide {
         if (c == ' ') {
             if (must_break(s) || s.next >= rules.words.size()) return false;
             if (s.line_bold && !s.in_bold) return false;  // The bold words are a line of their own.
+            if (s.in_bold && (s.mark || !can_close(s.next, s.words))) return false;
             s.place = State::SPACE;
             return true;
         }
@@ -382,8 +384,9 @@ class Guide {
         case State::WORD:
             if (!rules.keep) {
                 Text longer = s.word + fold(c);
-                if (c > ' ' && match(s, longer, false) != NONE) {
-                    if (c != fold(c) && !apostrophe(c)) return false;  // Capitals are put right by SpeechPad.
+                size_t i = c > ' ' ? match(s, longer, false) : NONE;
+                if (i != NONE) {  // Inside of a word only the capitals the person dictated, like "Wi-Fi".
+                    if (c != fold(c) && !apostrophe(c) && c != rules.words[i][s.word.size()]) return false;
                     s.word = longer;
                     return true;
                 }

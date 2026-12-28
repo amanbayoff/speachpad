@@ -182,9 +182,7 @@ jobs:
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
           if ($code) { exit $code }
-          curl.exe -sSfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/mesa3d-25.2.8-release-msvc.7z
-          7z x -y -omesa mesa.7z | Out-Null
-          $env:VK_DRIVER_FILES = (Get-ChildItem -Recurse mesa -Filter lvp_icd*.json | ? FullName -match x64 | Select-Object -First 1).FullName
+          ./scripts/software_card.ps1
           $env:GGML_VK_VISIBLE_DEVICES = "0"  # The engine passes over software cards by itself.
           python scripts/windows_test.py $env:EXE smart-card
           $code = $LASTEXITCODE

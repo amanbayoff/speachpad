@@ -12,11 +12,13 @@ from speechpad.smart.plan import _AND, SOFT, Plan, fold, shown, simple
 TITLE, TEXT, LIST = "title", "text", "list"
 MAX_TITLE_WORDS = 7
 _SMALL = {  # Words of a title that say nothing by themselves.
-    "uz": "va uchun bilan haqida bo'yicha ham esa yoki uning reja rejasi ro'yxat ro'yxati xat hisobot",
-    "kk": "және үшін мен бен пен туралы бойынша да де немесе жоспар жоспары тізім тізімі хат есеп",
+    "uz": "va uchun bilan haqida bo'yicha ham esa yoki uning reja rejasi ro'yxat ro'yxati xat hisobot hisoboti xati jadvali",
+    "kk": "және үшін мен бен пен туралы бойынша да де немесе жоспар жоспары тізім тізімі хат хаты есеп есебі кестесі",
     "ru": "и в во на с со о об для по к из от за до у при над под или как что план список письмо отчёт рецепт",
 }
 _SMALL = {lang: set(words.split()) for lang, words in _SMALL.items()}
+
+TITLE_GAP = 2  # So many words may be left out between two words of a title.
 
 
 class Mismatch(Exception):
@@ -133,6 +135,8 @@ def title_fits(title: str, plan: Plan) -> str:
     known = {}
     for word in plan.words:
         known.setdefault(fold(word), word)
+    if not _stands_together([fold(w.strip(SOFT)) for w in words], plan):
+        return ""
     small, content, result = _SMALL.get(plan.lang, set()), 0, []
     for number, word in enumerate(words):
         bare = fold(word.strip(SOFT))
@@ -148,6 +152,29 @@ def title_fits(title: str, plan: Plan) -> str:
         if number == 0 and not capital:
             result[0] = result[0][:1].upper() + result[0][1:]
     return shown(" ".join(result)) if content else ""
+
+
+def _stands_together(title: list[str], plan: Plan) -> bool:
+    """Whether the words of a title stand close together in the text and in this order.
+
+    Words from different places make a new meaning: "last Saturday ... next year" is not "last year".
+    """
+    small, said = _SMALL.get(plan.lang, set()), [fold(w) for w in plan.words]
+    title = [w for w in title if simple(w, plan.kind) not in small or w in said]
+    # Uzbek and Kazakh words change with every ending, and the model makes mistakes there: only a shorter form is safe.
+    same = _related if plan.lang == "ru" else lambda word, source: len(word) > 3 and source.startswith(word)
+
+    def follows(position: int, rest: list[str]) -> bool:
+        if not rest:
+            return True
+        near = range(position + 1, min(position + 2 + TITLE_GAP, len(said)))
+        return any((said[i] == rest[0] or same(rest[0], said[i])) and follows(i, rest[1:]) for i in near) or (
+            simple(rest[0], plan.kind) in small and follows(position, rest[1:])
+        )
+
+    return not title or any(
+        (word == title[0] or same(title[0], word)) and follows(i, title[1:]) for i, word in enumerate(said)
+    )
 
 
 def _related(word: str, source: str) -> bool:

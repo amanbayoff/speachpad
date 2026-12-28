@@ -1,7 +1,9 @@
 """The offline formatting: the check of the answers, the process with the model and what the program does with a text."""
 
 import json
+import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -92,7 +94,8 @@ def test_rewriting_leaves_out_only_words_without_a_fact():
     assert spare("Короче говоря, вчера мы не спорили с ним, а объясняли порядок.", "ru")[:2] == ["Короче", "говоря"]
     assert "а" not in spare("Мы не спорим с ним, а объясняем порядок возврата.", "ru")
     assert spare("Купили ещё 5 стульев и стол для этого зала сегодня.", "ru") == []
-    assert spare("Сонымен бірге Жер өз осінен айналады екен дейді.", "kk") == ["екен"]
+    assert spare("Сонымен бірге Жер өз осінен айналады екен дейді.", "kk") == []
+    assert spare("Бу йил олма яхши ҳосил берди, уни сотамиз.", "uz") == []
     assert spare("Shu bilan birga yetkazib berish narxini ham so'raymiz.", "uz") == []
     assert spare("Сенбі мен жексенбіде жұмыс істемеймін мүлде.", "kk") == []
     for text, lang in ((UZ, "uz"), (RU, "ru")):
@@ -203,8 +206,6 @@ def runs(pid: int) -> bool:
 
 
 def test_the_process_ends_when_the_program_disappears(fake):
-    import subprocess
-
     helper = (
         "import subprocess, sys, os\n"
         f"p = subprocess.Popen([sys.executable, {str(Path(__file__).with_name('fake_format.py'))!r}, '--device', 'cpu'],"
@@ -603,3 +604,45 @@ def test_the_pack_is_complete_only_with_all_files(tmp_path, monkeypatch):
     assert not folder.exists() and not (tmp_path / pack.items[0].name).exists()
     assert pack.items[0].size < 1.5 * 2**30
     assert all(url.startswith("https://") for item in pack.items for url in item.urls)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("g++"), reason="needs a C++ compiler")
+def test_whatever_the_engine_may_write_passes_the_check(tmp_path):
+    """The engine lets the model write only what its rules allow. The check here has to agree with these rules."""
+    program = tmp_path / "walk"
+    source = Path(__file__).with_name("format") / "walk.cpp"
+    subprocess.run(["g++", "-std=c++17", "-O1", "-o", program, source], check=True)
+    corpus = (source.with_name("corpus.txt")).read_text("utf-8").split("\n@ ")[1:]
+    texts = [(block.split("|")[1].strip(), block.split("\n", 1)[1].strip()) for block in corpus]
+    texts += [
+        (
+            "uz",
+            "Agar Wi-Fi ishlamasa, iPhone va USB-C kabelini tekshiring. YouTube ham McDonald's ham XIX asrda yo'q edi.",
+        ),
+        ("kk", "Ал Шоқан XIX ғасырда өмір сүрген. Wi-Fi қосылғанын тексеріңіз, SMS-хабар келеді, екен."),
+        ("ru", "Ну вот, МГУ и СПбГУ в XX веке. Короче, Wi-Fi и т.д. не работает, а он сказал: «нет»."),
+    ]
+    stuck = walks = 0
+    for seed, (lang, text) in enumerate(texts):
+        part = engine.split(text)[0]
+        made = plan.make(part, lang)
+        for style in (prompts.KEEP, prompts.REWRITE, prompts.MARKS):
+            rules = {"title": False, "lists": True, "bold": False, "lines": True} | made.rules(style)
+            head = [seed, 12, *(int(rules[k]) for k in ("keep", "title", "lists", "bold", "lines")), len(made.words)]
+            places = [rules.get(k, []) for k in ("new_lines", "spare", "stop", "item", "colon", "dash")]
+            lines = [*head, *made.words, *(x for place in places for x in (len(place), *place))]
+            sent = "\n".join(map(str, lines)) + "\n"
+            done = subprocess.run([program], input=sent.encode(), capture_output=True, check=True, timeout=60)
+            for line in done.stdout.decode().splitlines():
+                walks += 1
+                if line.startswith("STUCK"):
+                    stuck += 1
+                    print(lang, seed, style, line[-90:])  # Shown when the test fails.
+                    continue
+                answer = line.removeprefix("DONE ").replace("\\n", "\n")
+                rewrite = style == prompts.REWRITE
+                spare = set(made.spare()) if rewrite else set()
+                blocks = markup.read(answer, made, spare, rewrite)
+                assert blocks, answer
+    print(f"{walks} answers, {stuck} without an end")
+    assert not stuck

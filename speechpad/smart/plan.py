@@ -22,12 +22,11 @@ GREETINGS = (
 GREETINGS = tuple(GREETINGS.split())
 _AND = {"va", "hamda", "yoki", "және", "мен", "немесе", "әрі", "и", "или", "а", "and", "or"}
 
-# Words that carry no fact: the style "rewrite" may leave them out.
+# Words that carry no fact: the style "rewrite" may leave them out. No "this" and no "it": "this year" is not "year".
 _SPARE = {
-    "uz": "demak xullas shunday shundan esa yana endi umuman aslida mana ana xo'sh men biz u ular bu shu o'sha unda uni "
-    "unga ularni ekan juda",
-    "kk": "сонымен сосын енді тағы да де ал міне жалпы негізі мен біз ол олар бұл осы сол онда оны оған оларды екен өте",
-    "ru": "значит итак ну вот так теперь ещё и а же я мы это этот эта эти этого этой вообще просто",
+    "uz": "demak xullas shunday shundan esa yana endi umuman aslida mana ana xo'sh men biz",
+    "kk": "сонымен сосын енді тағы да де ал міне жалпы негізі мен біз",
+    "ru": "значит итак ну вот так теперь ещё и а же я мы вообще просто",
 }
 _SPARE = {lang: set(words.split()) for lang, words in _SPARE.items()}
 _SPARE_PHRASES = {
@@ -56,8 +55,7 @@ _OPENING = set(
         "сосын",
     ]
 )
-# At the beginning of a sentence these are its subject: without them nobody knows who or what it is about.
-_SUBJECT = set(["u", "ular", "ол", "олар"])
+_MORE = {"yana", "тағы", "ещё"}  # "5 more".
 # Before these words of Uzbek and Kazakh, and after these of Russian, a small word is a part of the expression.
 _BEFORE = set(
     [
@@ -141,7 +139,7 @@ _AFTER = set(
     ]
 )
 _NO_COMMA = {"va", "hamda", "yoki", "және", "немесе"}  # No comma stands before them.
-_FIXED = {("то", "же"), ("так", "же"), ("всё", "это"), ("все", "это"), ("и", "мы"), ("и", "я")}
+_FIXED = {("то", "же"), ("так", "же"), ("и", "мы"), ("и", "я")}
 SHORT = 4  # In a sentence with fewer words every word matters.
 LONG = 8  # Words in a row without any mark: here a comma may really be missing.
 # These change the meaning when they are lost, so they are kept although they are short.
@@ -285,9 +283,9 @@ class Plan:
                     continue
                 if word == "мен" and i > first and i not in self.marks:  # Not "I" but "and".
                     continue
-                if word in _OPENING and (i > first or after[:1].isdigit()):
+                if word in _OPENING and (i > first or (word in _MORE and after[:1].isdigit())):
                     continue
-                if (word in _SUBJECT and i == first) or (word == "а" and "не" in sentence):
+                if word == "а" and "не" in sentence:
                     continue
                 spare.add(i)
             if spare.issuperset(range(first, last)):

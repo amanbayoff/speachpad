@@ -124,12 +124,28 @@ _EXAMPLES["other"] = [
 ]
 
 
+# One more for the punctuation: sentences that begin with a place or a thing, and one that ends with a time.
+_MARKED = {
+    "uz": "Shanba kuni mehmonlar keladi. Mahsulotlarni juma kuni ishdan keyin olaman. Tort buyurtma qilmayman, chunki uni "
+    "singlim o'zi pishiradi. Kinoga bu hafta bormaymiz.",
+    "uz-cyrl": "Шанба куни меҳмонлар келади. Маҳсулотларни жума куни ишдан кейин оламан. Торт буюртма қилмайман, чунки уни "
+    "синглим ўзи пиширади. Кинога бу ҳафта бормаймиз.",
+    "kk": "Сенбіде қонақтар келеді. Азық-түлікті жұмада жұмыстан кейін аламын. Тортқа тапсырыс бермеймін, өйткені оны "
+    "сіңлім өзі пісіреді. Киноға бұл аптада бармаймыз.",
+    "ru": "В субботу к нам приедут гости. Продукты куплю в пятницу после работы. Торт заказывать не буду, потому что его "
+    "испечёт сестра. В кино на этой неделе не идём. В 7 вечера забираю Олега с тренировки.",
+}
+
+
 def before(style: str, lang: str) -> str:
     """Everything that stands before the text of the person: the task and the examples."""
     turns = [f"<|im_start|>system\n{_TASK[style]}<|im_end|>\n"]
     for said, kept, rewritten in _EXAMPLES[lang if lang in _EXAMPLES else "other"]:
         answer = {KEEP: kept, REWRITE: rewritten, MARKS: _flat(kept)}[style]
         turns.append(f"<|im_start|>user\n{said}{AFTER}{answer}<|im_end|>\n")
+    if style == MARKS and lang in _MARKED:
+        said = "".join(c for c in _MARKED[lang] if c not in ".,").lower()
+        turns.append(f"<|im_start|>user\n{said}{AFTER}{_MARKED[lang]}<|im_end|>\n")
     return "".join(turns) + "<|im_start|>user\n"
 
 
