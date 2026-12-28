@@ -107,6 +107,19 @@ def test_the_end_may_come_between_the_handoff_and_the_hotkeys(app, qt):  # noqa:
     assert not app.recording
 
 
+def test_esc_belongs_to_the_background_program_until_its_recording_ends(app, qt, monkeypatch):  # noqa: F811
+    other = Background(before=[b"P" + SOUND], after=[b"P" + SOUND])
+    assert other.handoff.join()
+    app.take_over(other.handoff)
+    until(qt, lambda: app.recorder.seconds >= 2)
+    active = []
+    monkeypatch.setattr(app, "_watch_escape", lambda: active.append(app.recorder.active))
+    other.theirs.send_bytes(b"C")
+    until(qt, lambda: not app.recording)
+    assert not app.engine.requests and "отменена" in app.notices[-1]
+    assert active and not any(active)  # Esc is taken for something else only when it is free.
+
+
 def test_a_held_second_hotkey(app, qt, monkeypatch):  # noqa: F811
     app.change(hotkey_mode="hold", hotkey2="Ctrl+Alt+R", hotkey2_output="raw")
     down = [True]

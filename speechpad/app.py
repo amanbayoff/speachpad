@@ -375,8 +375,8 @@ class App(QObject):
         self._preview_timer.stop()
         self._preview_job = 0  # An answer that is still on its way is too late.
         self.hotkey.release_escape()
-        self._watch_escape()
         samples = self.recorder.stop()
+        self._watch_escape()  # Until now the background program may have held Esc.
         self.ducker.restore()
         if self.settings["sound"]:
             audio.signal("stop")

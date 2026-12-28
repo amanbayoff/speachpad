@@ -314,9 +314,10 @@ impl State {
         }
     }
 
+    /// Esc stays here until the end of the recording: between two owners a press would get lost.
     fn release_keys(&mut self) {
         self.held = None;
-        for id in KEY_IDS.iter().chain(&ESCAPES) {
+        for id in &KEY_IDS {
             let _ = unsafe { UnregisterHotKey(Some(self.window), *id) };
         }
         for timer in [HELD_TIMER, KEYS_TIMER] {

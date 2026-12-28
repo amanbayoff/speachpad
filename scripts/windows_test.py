@@ -1416,6 +1416,15 @@ def tray() -> None:
     target.until(lambda: False, 10)
     check("Esc cancels before the program is there", target.text() == before)
     alone("nothing is left of it")
+    # The program takes the recording over about half a second after the key. Esc must count at every moment around that.
+    for seconds in (0.2, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 1.0):
+        target.click()
+        hotkey()
+        target.until(lambda: False, seconds)
+        press("esc")
+        release("esc")
+        alone(f"Esc after {seconds} s cancels")
+    check("and nothing was typed", target.text() == before)
 
     target.click()
     hotkey()  # Shorter than the start of the program.

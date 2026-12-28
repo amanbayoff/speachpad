@@ -2,6 +2,7 @@
 
 It keeps the icon and the hotkeys while SpeechPad itself is closed. When a hotkey is pressed it turns the microphone on
 at once, starts SpeechPad and hands the running recording over through a pipe. Only one of the two holds the hotkeys.
+Esc stays with the background program until its recording ends, so that a press at the moment of the handoff counts.
 The hotkeys for the last and for the selected text only start SpeechPad, without the microphone.
 
 Messages are single packets whose first byte is the kind. From the background program: `S` how the recording began
