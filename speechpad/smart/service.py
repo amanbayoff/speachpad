@@ -132,8 +132,9 @@ class Formatter(QObject):
         request = _Request("text", number, text, lang, style, wish, reserved)
         with self._lock:
             self._open[number] = request
-            if self._warming and self._warming.wish != wish:
-                self._warming.stop.set()
+            warming = self._warming  # The thread sets it to `None` when it is ready.
+            if warming and warming.wish != wish:
+                warming.stop.set()
         self._put(request)
 
     def warm(self, lang: str, style: str, wish: str, reserved: int = 0) -> None:
@@ -147,16 +148,16 @@ class Formatter(QObject):
         with self._lock:
             for request in self._open.values():
                 request.stop.set()
-            if self._warming:
-                self._warming.stop.set()
+            if warming := self._warming:
+                warming.stop.set()
 
     def unload(self, wait: bool = False) -> None:
         """Give the memory back as soon as nothing is going on, or stop everything and wait for it."""
         if wait:
             self.cancel()
         if self._thread is not None:
-            if self._warming:
-                self._warming.stop.set()
+            if warming := self._warming:
+                warming.stop.set()
             request = _Request("unload")
             self._put(request)
             if wait:

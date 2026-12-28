@@ -103,6 +103,14 @@ def test_rewriting_leaves_out_only_words_without_a_fact():
             assert not any(c.isdigit() for c in word) and not plan.negative(word, lang)
 
 
+def test_a_greeting_does_not_begin_a_list():
+    rules = plan.make("Hammaga salom. Bugun mashg'ulot bekor qilinmadi. Soat 19:00 da yig'ilamiz.", "uz").rules(
+        "rewrite"
+    )
+    assert rules["colon"] == []
+    assert plan.make("Mashg'ulot haqida. U bekor qilinmadi. Soat 19:00 da.", "uz").rules("rewrite")["colon"] == [2]
+
+
 def test_the_commas_of_the_person_stay():
     text = "Если покупатель хочет вернуть товар, не спорим с ним, а объясняем порядок."
     answer = "Если покупатель, хочет вернуть товар не спорим, с ним а объясняем порядок."

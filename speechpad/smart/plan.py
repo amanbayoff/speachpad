@@ -247,6 +247,8 @@ class Plan:
         stop, item, colon = [], [], []
         ends = [i for i in sorted(self.marks) if self.marks[i] in ".!?…:;"]
         opening = {0, *self.new_lines}  # Only the first sentence of a part announces what comes next.
+        if self.letter:
+            opening.remove(0)  # "Hello everybody" does not.
         for first, last in zip([0, *ends], [*ends, len(self.words)], strict=True):
             inside = list(range(first + 1, last))
             commas = [i for i in inside if i in self.marks]

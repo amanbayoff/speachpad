@@ -290,7 +290,6 @@ class HistoryPage(Page):
         text = label(entry["text"], wrap=True)
         text.setTextFormat(Qt.TextFormat.PlainText)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        card.add(row(label(when(datetime.fromisoformat(entry["at"])), "cardTitle"), None, pill), text)
         path = self.app.history.audio_path(entry)
         play = button(tr("Аудио"), lambda: self._play(path))
         play.setIcon(theme.icon("play", filled=True, size=14))
@@ -309,7 +308,8 @@ class HistoryPage(Page):
         copy = button(tr("Копировать"), take)
         other = button(tr("Как сказано"), switch)
         other.setToolTip(tr("Показать обычный текст до форматирования. Кнопка «Копировать» возьмёт то, что показано"))
-        other.setVisible(bool(blocks))
+        time = label(when(datetime.fromisoformat(entry["at"])), "cardTitle")
+        card.add(row(time, None, *([other] if blocks else []), pill), text)
         word = button(tr("В словарь…"), lambda: teach(self.app, self, entry["id"], text.selectedText()))
         word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
         word.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
@@ -321,7 +321,7 @@ class HistoryPage(Page):
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, other, word, again, None, delete))
+        card.add(row(play, copy, word, again, None, delete))
         return card
 
     def _choose_language(self, place: QPushButton, row_id: int) -> None:
