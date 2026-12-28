@@ -117,6 +117,7 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 - Windows quvurida katta xabar o'quvchini kutadi: testda bir oqimda yozib, keyin o'qima.
 - Sinovda daqiqalarni soniyaga aylantirish: `SPEECHPAD_TEST_MINUTES_ARE_SECONDS`, fon dasturiga jonli soxta mikrofon: `SPEECHPAD_FAKE_MIC_LIVE`.
 - Vulkan yuklovchisi administrator huquqida `VK_DRIVER_FILES` ni ko'rmaydi: CI'da lavapipe reyestrga yoziladi (`scripts/software_card.ps1`). llama.cpp dasturiy videokartani o'zi tashlab ketadi, sinovda `GGML_VK_VISIBLE_DEVICES=0` kerak.
+- `windows_test.py` qadamlari bitta sozlama faylida ketma-ket ishlaydi: qadam o'zgartirgan sozlamasini oxirida, dastur yopilgach, qaytarsin. Aks holda keyingi qadam yiqiladi.
 - Terminalga yangi qatorli matn qo'yma: har qatorni buyruq deb bajaradi (`app._type`).
 - Belgilangan matnni faqat `selection.py` orqali ol: terminalga Ctrl+C yuborilsa, ishlayotgan dastur to'xtaydi, VS Code esa hech narsa belgilanmasa ham butun qatorni nusxalaydi. Nusxa kelganini bufer raqamidan (`desktop.clipboard_number`) bil.
 - Ketma-ket qo'yishda foydalanuvchining buferi yo'qolmasin: `desktop.borrow`/`give_back` (`_Loan`) dan foydalan.

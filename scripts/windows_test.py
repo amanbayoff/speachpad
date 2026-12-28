@@ -134,7 +134,16 @@ def settings(**values) -> None:
     path = DATA / "settings.json"
     old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({**old, **values}), encoding="utf-8")
+    new = {name: value for name, value in {**old, **values}.items() if value is not None}  # None: as it was at first.
+    path.write_text(json.dumps(new), encoding="utf-8")
+
+
+def open_clipboard() -> None:
+    """Open the clipboard. Windows, its history and SpeechPad hold it for some milliseconds after every change."""
+    import win32clipboard
+
+    if not wait(lambda: win32clipboard.OpenClipboard() is None, 2, 0.01):
+        raise RuntimeError("Another program keeps the clipboard open")
 
 
 def says(parent, text: str) -> bool:
@@ -468,7 +477,7 @@ def soak() -> None:
     for number in range(count):
         if number == 5:
             begin = state()
-        win32clipboard.OpenClipboard()
+        open_clipboard()
         win32clipboard.EmptyClipboard()
         if number % 3 == 0:
             win32clipboard.SetClipboardText("text " * 20_000)
@@ -835,7 +844,7 @@ def rich_clipboard() -> str:
     import win32clipboard
 
     kind = win32clipboard.RegisterClipboardFormat("HTML Format")
-    win32clipboard.OpenClipboard()
+    open_clipboard()
     try:
         data = win32clipboard.GetClipboardData(kind) if win32clipboard.IsClipboardFormatAvailable(kind) else b""
     finally:
@@ -1171,6 +1180,7 @@ def selected() -> None:
     stop_all()
 
     # The voice command. The sentence of the test sound plays its part.
+    commands = json.loads((DATA / "settings.json").read_text(encoding="utf-8")).get("commands")
     settings(commands_enabled=False)
     start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
     window().close()
@@ -1199,7 +1209,7 @@ def selected() -> None:
     # Only the small program is there.
     log = DATA / "speechpad.log"
     log.unlink(missing_ok=True)
-    settings(commands_enabled=True, unload_minutes=5)
+    settings(commands_enabled=True, commands=commands, unload_minutes=5)
     program = start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
     window().close()
     put(latin, "Boshi ", " oxiri.")
@@ -1320,9 +1330,9 @@ def texts() -> None:
     check("it is saved", wait(out.exists, 20) is not None)
     saved = out.read_text("utf-8-sig")
     check("with paragraphs", "\n\n" in saved, repr(saved))
-    settings(profiles=[], smart_always=False, commands_enabled=True, preview=True)
     target.root.destroy()
     stop_all()
+    settings(profiles=[], smart_always=False, commands_enabled=True, preview=True)
 
 
 def trays() -> list[psutil.Process]:
