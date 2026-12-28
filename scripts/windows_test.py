@@ -1200,8 +1200,11 @@ def selected() -> None:
     log = DATA / "speechpad.log"
     log.unlink(missing_ok=True)
     settings(commands_enabled=True, unload_minutes=5)
-    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
+    program = start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
     window().close()
+    put(latin, "Boshi ", " oxiri.")
+    hotkey("k")
+    check("the alphabet once more", target.until(lambda: cyrillic in target.text(), 10) >= 0)
 
     def alone() -> None:
         took = target.until(lambda: trays() and not program_processes(), 60)
@@ -1209,6 +1212,8 @@ def selected() -> None:
         check("only the small program is there", took >= 0)
 
     alone()
+    check("SpeechPad ended without a crash", program.wait(10) == 0, program.returncode)
+    check("the clipboard outlives it", target.held() == own)
     for key, old, new in (("k", latin, cyrillic), ("j", latin.lower(), latin)):
         put(old, "Boshi ", " oxiri.")
         hotkey(key)
