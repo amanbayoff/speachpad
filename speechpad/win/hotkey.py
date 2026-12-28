@@ -12,7 +12,10 @@ MOD = {"Alt": 1, "Ctrl": 2, "Shift": 4, "Win": 8}
 _NOREPEAT = 0x4000
 _VK_ESCAPE = 0x1B
 _ESCAPE, _ESCAPE_HELD = 2, 3  # Ids for RegisterHotKey.
-SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5, "smart_hotkey": 6}  # The setting of each hotkey and its id.
+# The hotkeys that change the selected text, and what they do. They never turn the microphone on.
+SELECTED = {"smart_selected_hotkey": "format", "hotkey_alphabet": "alphabet", "hotkey_case": "case"}
+# The setting of each hotkey and its id.
+SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5, "smart_hotkey": 6} | {s: 7 + i for i, s in enumerate(SELECTED)}
 
 _NAMES = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x14: "CapsLock", 0x20: "Space", 0x21: "PageUp",
@@ -74,6 +77,7 @@ class Hotkey(QObject):
     second = Signal()
     paste = Signal()
     smart = Signal()
+    selected = Signal(str)  # What to do with the selected text.
     escape = Signal()
 
     def __init__(self):
@@ -95,7 +99,7 @@ class Hotkey(QObject):
         for slot, known in SLOTS.items():
             if number == known:
                 self._last = self._registered.get(slot, (0, 0))
-                signals[slot].emit()
+                self.selected.emit(SELECTED[slot]) if slot in SELECTED else signals[slot].emit()
                 return
         if number in (_ESCAPE, _ESCAPE_HELD):
             self.escape.emit()

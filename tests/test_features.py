@@ -20,7 +20,7 @@ from speechpad.player import Player
 from speechpad.text import snippets, wordlist
 from speechpad.text.fillers import DEFAULT_FILLERS, remove_fillers
 from speechpad.text.pipeline import finish
-from speechpad.win.hotkey import SLOTS, Hotkey
+from speechpad.win.hotkey import SELECTED, SLOTS, Hotkey
 from speechpad.win.volume import Ducker
 
 SOUND = Path(__file__).with_name("uzbek.ogg")
@@ -127,6 +127,7 @@ def test_every_hotkey_has_its_own_signal(qt):  # noqa: F811
     hotkey.second.connect(lambda: seen.append("hotkey2"))
     hotkey.paste.connect(lambda: seen.append("hotkey_paste"))
     hotkey.smart.connect(lambda: seen.append("smart_hotkey"))
+    hotkey.selected.connect(lambda action: seen.append(next(s for s, a in SELECTED.items() if a == action)))
     hotkey.escape.connect(lambda: seen.append("escape"))
     for number in (*SLOTS.values(), 2, 3, 77):
         hotkey._arrived(number)

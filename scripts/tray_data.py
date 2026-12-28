@@ -18,9 +18,8 @@ TEXTS = {
     "failed": "SpeechPad не запустился.\n{reason}",
     "old_processor": "Процессор этого компьютера слишком старый: программе нужны инструкции SSE4.2",
 }
-SETTINGS = (
-    "ui_language", "hotkey", "hotkey2", "hotkey_paste", "smart_hotkey", "hotkey_mode", "escape_cancels", "sound", "microphone", "load",
-    "wake_enabled", "wizard_done",
+SETTINGS = (  # And the hotkeys.
+    "ui_language", "hotkey_mode", "escape_cancels", "sound", "microphone", "load", "wake_enabled", "wizard_done",
 )  # fmt: skip
 
 
@@ -30,6 +29,7 @@ def content() -> str:
     from speechpad.config import DEFAULTS
     from speechpad.win import hotkey
 
+    settings = (*hotkey.SLOTS, *SETTINGS)
     before, texts = i18n.language, {}
     for language in i18n.UI_LANGUAGES:
         i18n.set_language(language)
@@ -40,7 +40,7 @@ def content() -> str:
         "keys": hotkey._CODES,
         "alone": sorted(hotkey._ALONE),
         "modifiers": hotkey.MOD,
-        "defaults": {key: DEFAULTS[key] for key in SETTINGS},
+        "defaults": {key: DEFAULTS[key] for key in settings},
     }
     return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
 

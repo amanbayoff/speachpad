@@ -32,8 +32,8 @@ pub struct Texts {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub texts: Texts,
-    /// Name and combination of the hotkey, the second one, the one that pastes again and the one that formats.
-    pub keys: [Option<(String, Key)>; 4],
+    /// Name and combination of the hotkey for each of `SLOTS`.
+    pub keys: [Option<(String, Key)>; SLOTS.len()],
     pub hold: bool,
     pub escape: bool,
     pub sound: bool,
@@ -43,7 +43,17 @@ pub struct Settings {
 }
 
 /// The settings that hold the keys, in the order of `Settings::keys`.
-pub const SLOTS: [&str; 4] = ["hotkey", "hotkey2", "hotkey_paste", "smart_hotkey"];
+pub const SLOTS: [&str; 7] =
+    ["hotkey", "hotkey2", "hotkey_paste", "smart_hotkey", "smart_selected_hotkey", "hotkey_alphabet", "hotkey_case"];
+
+/// What the program is asked to do instead of recording: paste the last text or change the selected one.
+pub fn errand(slot: usize) -> Option<&'static str> {
+    match slot {
+        2 => Some("paste"),
+        4..=6 => Some("selected"),
+        _ => None,
+    }
+}
 
 /// Return the combination, or `None` when it is not usable.
 pub fn parse(text: &str, data: &Value) -> Option<Key> {
@@ -164,6 +174,18 @@ mod tests {
         for needed in [r#""wake_enabled": true"#, r#""load": "start""#] {
             let text = format!(r#"{{"wizard_done": true, {needed}}}"#);
             assert!(Settings::new(Some(&text)).program_needed);
+        }
+    }
+
+    #[test]
+    fn only_dictation_needs_the_microphone() {
+        for (slot, name) in SLOTS.iter().enumerate() {
+            let wanted = match *name {
+                "hotkey_paste" => Some("paste"),
+                "smart_selected_hotkey" | "hotkey_alphabet" | "hotkey_case" => Some("selected"),
+                _ => None,
+            };
+            assert_eq!(errand(slot), wanted, "{name}");
         }
     }
 

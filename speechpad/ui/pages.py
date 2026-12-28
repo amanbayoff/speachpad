@@ -126,8 +126,8 @@ class HomePage(Page):
             escape = tr(". Esc — отменить") if app.settings["escape_cancels"] else ""
             hint = tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape
         elif state == "formatting":
-            escape = tr(". Esc — вставить без форматирования") if app.settings["escape_cancels"] else ""
-            hint = tr("Текст готовится к вставке") + escape
+            escape = tr(". Esc — отменить") if app.selection.formatting else tr(". Esc — вставить без форматирования")
+            hint = tr("Текст готовится к вставке") + (escape if app.settings["escape_cancels"] else "")
         elif state == "missing":
             hint = tr("Сначала загрузите модель распознавания")
         elif hold:

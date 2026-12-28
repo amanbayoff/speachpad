@@ -1,6 +1,6 @@
 //! The hidden window: icon, menu, hotkeys. It sleeps in `MsgWaitForMultipleObjects` until something happens.
 
-use crate::config::{SLOTS, Settings, data_folder, server_name};
+use crate::config::{SLOTS, Settings, data_folder, errand, server_name};
 use crate::pipe::{News, Pipe};
 use crate::session::{CANCEL, END, FREE, Outbox, QUIT};
 use crate::sound::Capture;
@@ -37,9 +37,8 @@ const STOP_ITEM: usize = 3;
 const QUIT_ITEM: usize = 4;
 
 /// The numbers of the hotkeys, as in `speechpad/win/hotkey.py`.
-const KEY_IDS: [i32; 4] = [1, 4, 5, 6];
+const KEY_IDS: [i32; SLOTS.len()] = [1, 4, 5, 6, 7, 8, 9];
 const ESCAPES: [i32; 2] = [2, 3];
-const PASTE: usize = 2;
 
 const HELD_TIMER: usize = 1;
 const ICON_TIMER: usize = 2;
@@ -340,7 +339,7 @@ impl State {
         let Some(slot) = KEY_IDS.iter().position(|known| *known == id) else { return };
         match &self.session {
             None => self.begin(slot, true),
-            Some(session) if session.capture.is_some() && slot != PASTE => self.stop(END),
+            Some(session) if session.capture.is_some() && errand(slot).is_none() => self.stop(END),
             Some(_) => {} // The program is on its way.
         }
     }
@@ -351,15 +350,15 @@ impl State {
         let front = unsafe { GetForegroundWindow() };
         let front = if by_key && front != self.window { front.0 as isize } else { 0 };
         let key = self.settings.keys[slot].as_ref().map(|(_, key)| *key);
-        let held = by_key && self.settings.hold && slot != PASTE;
+        let held = by_key && self.settings.hold && errand(slot).is_none();
         let header = move |state: &str| {
             format!(r#"{{"slot": "{}", "window": {front}, "held": {held}, "state": "{state}"}}"#, SLOTS[slot])
         };
         let Ok(pipe) = Pipe::new() else { return };
         let outbox = Arc::new(Outbox::default());
         let window = self.window.0 as isize;
-        let capture = if slot == PASTE {
-            outbox.push(crate::session::START, header("paste").as_bytes());
+        let capture = if let Some(errand) = errand(slot) {
+            outbox.push(crate::session::START, header(errand).as_bytes());
             outbox.close();
             None
         } else {

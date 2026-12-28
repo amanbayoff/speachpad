@@ -171,6 +171,30 @@ class HotkeysPage(SettingsPage):
             tr("Вставить последний текст ещё раз"),
             tr("Удобно, если текст попал не в то окно"),
         )
+        card = self.group(tr("Выделенный текст"))
+        hint = tr(
+            "Выделите текст в любой программе и нажмите клавишу: он изменится на месте. В терминале и в таблицах это "
+            "не работает. Вернуть прежний текст можно через Ctrl+Z."
+        )
+        card.add(label(hint, "muted", wrap=True))
+        self._key(
+            card,
+            "smart_selected_hotkey",
+            tr("Отформатировать"),
+            tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен. Нужна модель форматирования"),
+        )
+        self._key(
+            card,
+            "hotkey_alphabet",
+            tr("Сменить алфавит"),
+            tr("Узбекская кириллица станет латиницей, а латиница — кириллицей"),
+        )
+        self._key(
+            card,
+            "hotkey_case",
+            tr("Сменить регистр"),
+            tr("Как Shift+F3 в Word: строчные, как в предложении, ПРОПИСНЫЕ"),
+        )
         self.body.addStretch(1)
         self.refresh()
 
@@ -923,11 +947,11 @@ class SmartPage(SettingsPage):
         self.after.setPlaceholderText(tr("Здесь появится результат"))
         self.after.setFixedHeight(210)
         self.test = button(tr("Попробовать"), self._test, primary=True)
-        self.stop = button(tr("Остановить"), app.formatter.cancel)
+        self.stop = button(tr("Остановить"), self._stop)
         self.state = label("", "muted", wrap=True)
         card.add(self.before, row(self.test, self.stop, None), self.after, self.state)
         self.body.addStretch(1)
-        self._asked = -1_000_000  # Dictations have positive numbers.
+        self._asked = 0
         self._waiting = False
         app.formatter.done.connect(self._answer)
         app.formatter.state_changed.connect(self._show_device)
@@ -945,11 +969,10 @@ class SmartPage(SettingsPage):
         if len(text.split()) < MIN_WORDS:
             self.state.setText(tr("Нужно не меньше 25 слов"))
             return
-        self._asked -= 1
         self._waiting = True
         self.after.clear()
         self.state.setText(tr("Форматирование…"))
-        self.app.try_formatting(self._asked, text)
+        self._asked = self.app.try_formatting(text)
         self._show_state()
 
     def _answer(self, number: int, outcome, why: str) -> None:
@@ -1002,7 +1025,10 @@ class SmartPage(SettingsPage):
     def hidden(self) -> None:
         """Stop a test that was left running."""
         if self._waiting:
-            self.app.formatter.cancel()
+            self._stop()
+
+    def _stop(self) -> None:
+        self.app.formatter.cancel({self._asked})
 
 
 class AiPage(SettingsPage):
