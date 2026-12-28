@@ -297,7 +297,9 @@ def test_hostile_note_about_the_sound(tmp_path, monkeypatch, note):
     "profile",
     [5, {}, {"exe": "a.exe"}, {"exe": "a.exe", "language": "xx", "output": "", "alphabet": "", "paste": "ctrl_v"},
      {"exe": 1, "language": "", "output": "", "alphabet": "", "paste": "ctrl_v"},
-     {"exe": "a.exe", "language": "", "output": "", "alphabet": "", "paste": "format c:"}],
+     {"exe": "a.exe", "language": "", "output": "", "alphabet": "", "paste": "format c:"},
+     {"exe": "a.exe", "language": "", "output": "", "alphabet": "", "paste": "ctrl_v", "smart": "yes"},
+     {"exe": "a.exe", "language": "", "output": "", "alphabet": "", "paste": "ctrl_v", "smart": None}],
 )  # fmt: skip
 def test_hostile_profiles(tmp_path, profile):
     path = tmp_path / "settings.json"
@@ -336,6 +338,15 @@ def test_a_model_archive_writes_only_into_its_folder(tmp_path):
 
 
 def test_foreign_settings_do_not_turn_the_formatting_on(app, tmp_path):  # noqa: F811
+    rows = [
+        {"exe": name, "language": "", "output": "", "alphabet": "", "paste": "ctrl_v", "smart": wish}
+        for name, wish in (("a.exe", "always"), ("Mine.exe", "always"), ("b.exe", "never"))
+    ]
+    app.change(profiles=[rows[1]])
+    theirs = json.dumps({"app": "SpeechPad", "settings": {"profiles": rows}})
+    (tmp_path / "profiles.json").write_text(theirs, encoding="utf-8")
+    app.import_settings(str(tmp_path / "profiles.json"))
+    assert [p["smart"] for p in app.settings["profiles"]] == ["", "always", "never"]
     gift = {"smart_always": True, "smart_hotkey": "F9", "smart_device": "gpu", "smart_selected_hotkey": "F8"}
     path = tmp_path / "gift.json"
     path.write_text(json.dumps({"app": "SpeechPad", "settings": gift}), encoding="utf-8")

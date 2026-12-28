@@ -229,6 +229,8 @@ class App(QObject):
         result, wishes = dict(self.settings), []
         if profile := self.profile(window):
             wishes.append((profile["language"], profile["output"], profile["alphabet"]))
+            if profile.get("smart"):
+                result["smart_always"] = profile["smart"] == "always"
         if second:
             wishes.append((self.settings["hotkey2_language"], self.settings["hotkey2_output"], ""))
         for language, output, alphabet in wishes:
@@ -259,7 +261,7 @@ class App(QObject):
         window = handoff.window if handoff else desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
-        smart = (smart or self.settings["smart_always"]) and not done
+        smart = (smart or chosen["smart_always"]) and not done
         if smart and not service.ready():
             smart = False
             self.notice.emit(tr("Модель форматирования не загружена, будет вставлен обычный текст"), "warning")
@@ -1094,7 +1096,11 @@ class App(QObject):
         # Nor may it turn on a microphone that always listens, or the formatting with its large model.
         keep = {k: v for k, v in self.settings.items() if k.startswith(("ai_", "wake_", "smart_"))}
         keep["wizard_done"] = self.settings["wizard_done"]
+        formatted = {p["exe"].lower() for p in self.settings["profiles"] if p.get("smart") == "always"}
         self.settings.import_from(path)
+        for profile in self.settings["profiles"]:
+            if profile["smart"] == "always" and profile["exe"].lower() not in formatted:
+                profile["smart"] = ""
         self.settings.change(**keep)
         self._cleaned = None  # The file may bring other limits for the history: they count from the next text on.
         i18n.set_language(self.settings["ui_language"])

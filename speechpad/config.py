@@ -109,6 +109,7 @@ PROFILE = {
     "output": ("", "e2e", "raw"),
     "alphabet": ("", "old", "new", "cyrillic"),
     "paste": ("ctrl_v", "ctrl_shift_v"),
+    "smart": ("", "always", "never"),  # The formatting. Profiles of older versions do not have it.
 }
 
 
@@ -176,6 +177,8 @@ def clean(data: object, defaults: dict | None = None) -> dict:
     result = copy.deepcopy(DEFAULTS) | (defaults or {})
     if isinstance(data, dict):
         for key, value in data.items():
+            if key == "profiles" and isinstance(value, list):
+                value = [{"smart": ""} | row if isinstance(row, dict) else row for row in value]
             if key in DEFAULTS and _valid(key, value):
                 result[key] = value
         if (version := data.get("commands_version", 0)) != COMMANDS_VERSION:

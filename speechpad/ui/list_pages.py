@@ -33,6 +33,7 @@ ALPHABETS = [
     ("cyrillic", "Кириллица"),
 ]
 PLACES = {"anywhere": "Везде", "apart": "Между запятыми"}
+FORMATTING = [("always", "Всегда"), ("never", "Никогда")]
 PASTE = {"ctrl_v": "Ctrl+V", "ctrl_shift_v": "Ctrl+Shift+V"}
 
 
@@ -392,8 +393,9 @@ class ProfilesPage(ListPage):
             "Для остальных программ действуют общие настройки."
         )
         self._head(card, hint, self.add_profile)
-        self.profiles = self._table([tr("Программа"), tr("Язык"), tr("Текст"), tr("Алфавит"), tr("Вставка")])
-        for column in range(1, 5):  # The name of the program gets all the room that is left.
+        titles = [tr("Программа"), tr("Язык"), tr("Текст"), tr("Алфавит"), tr("Формат"), tr("Вставка")]
+        self.profiles = self._table(titles)
+        for column in range(1, len(titles)):  # The name of the program gets all the room that is left.
             self.profiles.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         card.add(self.profiles)
         self.body.addStretch(1)
@@ -413,6 +415,7 @@ class ProfilesPage(ListPage):
                     tr(languages[p["language"]]),
                     tr(dict(OUTPUTS).get(p["output"], same)),
                     short.get(p["alphabet"], same),
+                    tr(dict(FORMATTING).get(p.get("smart"), same)),
                     PASTE[p["paste"]],
                 ),
             )
@@ -424,13 +427,14 @@ class ProfilesPage(ListPage):
         self.add_profile.setEnabled(s["profiles_enabled"] and len(rows) < MAX_PROFILES)
 
     def _form(self, _key: str, old: dict | None, others: list[dict]) -> tuple:
-        old = old or {"exe": "", "language": "", "output": "", "alphabet": "", "paste": "ctrl_v"}
+        old = old or {"exe": "", "language": "", "output": "", "alphabet": "", "smart": "", "paste": "ctrl_v"}
         common = ("", tr("Как в общих настройках"))
         fields = [
             ("exe", tr("Программа"), old["exe"], (EDITABLE, desktop.open_programs())),
             ("language", tr("Язык"), old["language"], [common, ("auto", tr("Авто")), *_named(LANGUAGES.items())]),
             ("output", tr("Текст"), old["output"], [common, *_named(OUTPUTS)]),
             ("alphabet", tr("Узбекский алфавит"), old["alphabet"], [common, *_named(ALPHABETS)]),
+            ("smart", tr("Форматирование текста"), old.get("smart", ""), [common, *_named(FORMATTING)]),
             ("paste", tr("Вставка"), old["paste"], list(PASTE.items())),
         ]
 

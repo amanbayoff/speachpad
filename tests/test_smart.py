@@ -410,6 +410,28 @@ def test_always_and_short_texts(qt, ready):  # noqa: F811
     assert ready.typed[1][1]
 
 
+@pytest.mark.parametrize(
+    ("always", "wish", "formatted"),
+    [(False, "always", 1), (True, "never", 0), (True, "", 1), (False, "", 0), (False, None, 0), (True, None, 1)],
+)
+def test_each_program_decides_about_the_formatting(qt, ready, monkeypatch, always, wish, formatted):  # noqa: F811
+    monkeypatch.setattr(app_module.desktop, "program", lambda window: "winword.exe")
+    profile = {"exe": "WinWord.exe", "language": "", "output": "", "alphabet": "", "paste": "ctrl_v"}
+    ready.change(smart_always=always, profiles=[profile if wish is None else profile | {"smart": wish}])
+    say(ready, UZ)
+    assert len(ready._pending) == formatted
+    ready.escape()
+    smart(ready, UZ)  # The hotkey of the formatting is stronger than everything else.
+    assert len(ready._pending) == 1
+
+
+def test_profiles_of_an_older_version_are_kept(tmp_path):
+    old = {"exe": "a.exe", "language": "uz", "output": "", "alphabet": "", "paste": "ctrl_v"}
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"profiles": [old]}), encoding="utf-8")
+    assert Settings(path)["profiles"] == [old | {"smart": ""}]
+
+
 def test_escape_inserts_the_plain_text_at_once(qt, ready, fake):  # noqa: F811
     fake(cards="none", cpu="slow")
     smart(ready, UZ)
