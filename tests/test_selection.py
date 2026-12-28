@@ -1,5 +1,6 @@
 """The text that is selected in another program: taken, changed and put back, or left alone."""
 
+import json
 import time
 
 import pytest
@@ -9,6 +10,8 @@ from test_app import app, qt, say  # noqa: F401
 from test_features import until
 
 from speechpad import selection
+from speechpad.app import _Job
+from speechpad.config import Settings
 from speechpad.smart import markup, ready
 from speechpad.smart.engine import CPU, Outcome
 from speechpad.text.change import next_case, other_alphabet
@@ -433,3 +436,53 @@ def test_time_of_a_long_text():
     assert next_case(other_alphabet(text, "old"))
     ready.parts("so'z " * 3000)
     assert time.monotonic() - started < 2
+
+
+# The voice command -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("phrase", ["Formatla.", "formatla", "Отформатируй!", "Пішімде", "форматта"])
+def test_the_voice_command(app, qt, program, phrase):  # noqa: F811
+    program.selected = LONG
+    say(app, phrase)
+    until(qt, lambda: program.asked)
+    answer(app, "Bugun bozorga bordim.", "Uyga qaytdim.")
+    until(qt, lambda: not app.selection.busy)
+    assert "Uyga qaytdim." in program.pasted[-1][0] and not app.history.search()
+
+
+def test_the_same_word_inside_of_a_sentence(app, qt, program, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(selection.desktop, "activate", lambda window: False)
+    program.selected = LONG
+    say(app, "Bu matnni formatla dedim.")
+    assert not program.copies and "formatla dedim" in program.pasted[-1][0]
+
+
+def test_the_voice_command_after_the_wake_phrase(app, qt, program):  # noqa: F811
+    program.selected = LONG
+    app._do_command(_Job(window=5, settings=dict(app.settings)), "Formatla.")
+    until(qt, lambda: program.asked)
+
+
+def test_an_older_list_of_commands_gets_the_new_ones_once(tmp_path):
+    own = [
+        {"phrase": "Yoz", "action": "newline", "lang": "uz"},
+        {"phrase": "Formatla!", "action": "copy", "lang": "uz"},
+    ]
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"commands": own, "snippets": [{"phrase": "форматта", "text": "x"}]}), encoding="utf-8")
+    settings = Settings(path)
+    assert settings["commands"][:2] == own
+    assert [c["phrase"] for c in settings["commands"][2:]] == ["отформатируй", "пішімде"]  # The others mean something.
+    settings.change(commands=own)
+    assert Settings(path)["commands"] == own  # The person has deleted them.
+    settings.export_to(str(tmp_path / "copy.json"))
+    settings.import_from(str(tmp_path / "copy.json"))
+    assert settings["commands"] == own
+
+
+@pytest.mark.parametrize("version", ["1", None, True, -5, 99, [1]])
+def test_a_strange_version_of_the_commands(tmp_path, version):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"commands": [], "commands_version": version}), encoding="utf-8")
+    assert Settings(path)["commands_version"] == 1

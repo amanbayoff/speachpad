@@ -10,7 +10,7 @@ from speechpad import computer, wake_words
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
-from speechpad.text.commands import ACTIONS, DEFAULT_COMMANDS
+from speechpad.text.commands import ACTIONS, COMMANDS_VERSION, DEFAULT_COMMANDS, with_new
 from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
 
@@ -55,6 +55,7 @@ DEFAULTS = {
     "commands_enabled": True,
     "command_languages": ["uz", "ru", "kk"],
     "commands": DEFAULT_COMMANDS,
+    "commands_version": COMMANDS_VERSION,
     "dictionary_enabled": True,
     "dictionary": [],
     "snippets_enabled": True,
@@ -177,6 +178,11 @@ def clean(data: object, defaults: dict | None = None) -> dict:
         for key, value in data.items():
             if key in DEFAULTS and _valid(key, value):
                 result[key] = value
+        if (version := data.get("commands_version", 0)) != COMMANDS_VERSION:
+            version = version if type(version) is int else 0
+            phrases = [snippet["phrase"] for snippet in result["snippets"]]
+            result["commands"] = with_new(result["commands"], version, phrases, MAX_ROWS)
+            result["commands_version"] = COMMANDS_VERSION
     if result["language"] not in result["languages"]:
         result["language"] = result["languages"][0]
     return result

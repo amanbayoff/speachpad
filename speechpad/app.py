@@ -24,7 +24,7 @@ from speechpad.languages import LANGUAGES, guess_language
 from speechpad.paths import data_dir, models_folder
 from speechpad.player import Player
 from speechpad.preview import Preview
-from speechpad.selection import Selection
+from speechpad.selection import FORMAT, Selection
 from speechpad.smart import markup, prompts, service
 from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
@@ -462,6 +462,8 @@ class App(QObject):
             self.undo()
         elif action == "copy":
             self.copy_last()
+        elif action == "format":
+            self.selection.start(FORMAT, job.window)
         elif action in INSERT:
             self._type(INSERT[action][0].strip(" "), job.window)
         else:
@@ -526,6 +528,8 @@ class App(QObject):
             self.undo()
         elif result.action == "copy":
             self.copy_last()
+        elif result.action == "format":
+            self.selection.start(FORMAT, job.window)
         elif result.text and job.smart and not result.saved:
             self._format(number, job, result)
         elif result.text and self.settings["ai_enabled"] and self.settings["ai_model"] and not result.saved:
