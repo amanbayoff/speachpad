@@ -1,6 +1,6 @@
 [package]
 name = "speechpad-tray"
-version = "1.5.5"
+version = "1.5.6"
 edition = "2024"
 description = "Keeps the tray icon and the hotkeys of SpeechPad while the program itself is closed"
 publish = false

@@ -17,6 +17,19 @@ Tezlik qayerdan: so'zlar oldindan ma'lum, shuning uchun gap bir yo'la hisoblanad
 (`Writer::check`, `Guide::ahead`). Sinalgan, lekin olinmagan: vaznlarni qayta joylash (foydasi oz, 1,3 GB xotira), Q4_0 (barqaror tez emas),
 Q3_K_M (922 MB, lekin tezroq emas va sarlavhada grammatik xato qildi).
 
+## Tayyor matn (1.5.6)
+
+O'lchash: `scripts/format_bench.py … --written`, matnlar `ready.txt` da: 23 ta, lotin, kirill, qozoqcha, ruscha; abzasli, ro'yxatli, belgisi bor va yo'q.
+
+| | o'zbekcha | qozoqcha | ruscha |
+|---|---|---|---|
+| Formatlangan, raqam/ism/inkor va alifbo saqlangan | 9/9 | 5/5 | 9/9 |
+| Asl so'zlar tartibi bilan, qo'shilgan so'z | 100 %, 0 | 100 %, 0 | 100 %, 0 |
+| 100 so'zga | 12,3 s | 11,1 s | 7,1 s |
+
+Chegara (`ready.LEAST`): 2–15 so'zli matnlarda model ≈5 so'zdan foyda beradi (belgi, ro'yxat), undan qisqasida o'zgartiradigan narsa yo'q.
+Modelning tayyor matndagi odatlari (`markup.py`, `ready.py` tuzatadi): verguldan keyin qator uzadi, ";" qo'yadi, har gapni alohida abzas qiladi, ro'yxat bandiga nuqta qo'yadi.
+
 ## "Qayta yozish" uslubi: dasturda yo'q
 
 Kodda bor (`rewrite`), sozlamada ko'rsatilmaydi: o'zbekchada 8 matndan 6 tasi yaxshilangan (75 %, talab 80 %), qozoqcha va ruscha 7/8.
