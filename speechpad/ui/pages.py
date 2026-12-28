@@ -331,8 +331,14 @@ class HistoryPage(Page):
         elif path is None:
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
+        busy = entry["id"] in self.app.row_jobs
+        arrange = button(tr("Остановить") if busy else tr("Отформатировать"), lambda: self.app.format_row(entry["id"]))
+        arrange.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, word, again, None, delete))
+        card.add(row(play, copy, word, *([] if blocks else [arrange]), again, None, delete))
+        if busy:
+            card.add(label(tr("Форматируется…"), "muted"))
+            again.setEnabled(False)
         return card
 
     def _choose_language(self, place: QPushButton, row_id: int) -> None:

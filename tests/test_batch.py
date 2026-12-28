@@ -5,7 +5,8 @@ import re
 
 import pytest
 from PySide6.QtGui import QGuiApplication
-from test_app import app, qt  # noqa: F401
+from PySide6.QtWidgets import QPushButton
+from test_app import app, qt, say  # noqa: F401
 
 from speechpad.smart import batch, engine, markup, ready
 from speechpad.smart.engine import CPU, Outcome
@@ -137,7 +138,8 @@ def test_the_page_for_texts(app, model):  # noqa: F811
     assert data.text() == "bugun havo yaxshi.\n\nertaga yomg'ir yog'adi."
     assert html.unescape(data.html()) == "<p>bugun havo yaxshi.</p><p>ertaga yomg'ir yog'adi.</p>"
     page.swap.click()
-    assert page.source.toPlainText() == data.text() or "ertaga" in page.source.toPlainText()
+    assert page.source.toPlainText() == "bugun havo yaxshi.\n\nertaga yomg'ir yog'adi."
+    page.source.setPlainText(LONG)
     page.format.click()
     page.format.click()  # It was "stop".
     assert "отменено" in page.state.text() and page.job is None
@@ -155,3 +157,56 @@ def test_the_page_for_texts_refuses(app, model, monkeypatch):  # noqa: F811
     page.source.setPlainText(LONG)
     page.format.click()
     assert wanted and not model.asked and page.job is None
+
+
+# The history -------------------------------------------------------------------------------------------
+
+
+def test_a_text_of_the_history(app, model):  # noqa: F811
+    from speechpad.history import blocks_of
+    from speechpad.ui.pages import HistoryPage
+
+    say(app, "Bugun havo yaxshi. Ertaga yomg'ir yog'adi.")
+    row, page = app.last.row, HistoryPage(app)
+    page.show()
+    page.shown()
+
+    def find(text):
+        return next((b for b in page.list.itemAt(0).widget().findChildren(QPushButton) if b.text() == text), None)
+
+    find("Отформатировать").click()
+    assert app.row_jobs and find("Остановить") and model.asked[-1][2]  # The first piece may get a title.
+    find("Остановить").click()
+    model.answer("cancelled")
+    assert not app.row_jobs and not blocks_of(app.history.get(row))
+    find("Отформатировать").click()
+    model.finish()
+    saved = app.history.get(row)
+    assert saved["plain"] == "Bugun havo yaxshi. Ertaga yomg'ir yog'adi."
+    assert saved["text"] == app.last.text == "Sarlavha\n\nBugun havo yaxshi.\n\nErtaga yomg'ir yog'adi."
+    assert find("Отформатировать") is None
+    find("Копировать").click()
+    assert QGuiApplication.clipboard().mimeData().html().startswith("<h2>Sarlavha</h2>")
+    find("Как сказано").click()
+    find("Копировать").click()
+    assert QGuiApplication.clipboard().text() == saved["plain"]
+    page.close()
+
+
+@pytest.mark.parametrize("change", ["other", "delete", "clear", "fail"])
+def test_the_history_has_changed_meanwhile(app, model, change):  # noqa: F811
+    say(app, "Bugun havo yaxshi. Ertaga yomg'ir yog'adi.")
+    row = app.last.row
+    app.format_row(row)
+    if change == "other":
+        app.history.change(row, "Boshqa matn")
+    elif change == "delete":
+        app.history.delete(row)
+    elif change == "clear":
+        app.clear_history()
+    model.answer("model" if change == "fail" else "")
+    assert not app.row_jobs and not app.batch.busy
+    texts = [r["text"] for r in app.history.search()]
+    kept = {"other": ["Boshqa matn"], "fail": ["Bugun havo yaxshi. Ertaga yomg'ir yog'adi."]}
+    assert texts == kept.get(change, [])
+    app.format_row(999)

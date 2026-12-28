@@ -26,7 +26,7 @@ from speechpad.player import Player
 from speechpad.preview import Preview
 from speechpad.selection import FORMAT, Selection
 from speechpad.smart import markup, prompts, service
-from speechpad.smart.batch import NONE, Batch, Job
+from speechpad.smart.batch import DONE, FAILED, FIRST, NONE, Batch, Job
 from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
@@ -119,6 +119,7 @@ class App(QObject):
         self.formatter = service.Formatter()
         self.selection = Selection(self)
         self.batch = Batch(self)
+        self.row_jobs: dict[int, Job] = {}  # Rows of the history that are being formatted.
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
         self._closed = False
         self._gpu_told = False  # That the video card is not used for formatting any more.
@@ -148,6 +149,7 @@ class App(QObject):
         self.hotkey.selected.connect(self.selection.start)
         self.assistant.done.connect(self._on_corrected)
         self.formatter.done.connect(self._on_formatted)
+        self.batch.changed.connect(self._on_batch)
         self.formatter.state_changed.connect(self._on_formatter_state)
         self.hotkey.escape.connect(self.escape)
         self.installer.finished.connect(self._on_pack)
@@ -845,7 +847,7 @@ class App(QObject):
         """Recognise a saved recording once more; `language` is a code or `auto`."""
         row = self.history.get(row_id)
         path = self.history.audio_path(row) if row else None
-        if path is None or row_id in self.redoing:
+        if path is None or row_id in self.redoing or row_id in self.row_jobs:
             return
         if not self.engine.model_ready:
             self.model_needed.emit()
@@ -855,6 +857,32 @@ class App(QObject):
         number = self.engine.transcribe(str(path), code, self.settings["output"] == "e2e")
         self._again[number] = (row_id, language)
         self.history_changed.emit()
+
+    def format_row(self, row_id: int) -> None:
+        """Format a text of the history, or stop that."""
+        if job := self.row_jobs.get(row_id):
+            self.batch.stop(job)
+        elif (row := self.history.get(row_id)) and (job := self.format_later(row["text"], FIRST)):
+            self.row_jobs[row_id] = job
+            self.history_changed.emit()
+
+    def _on_batch(self, job: Job) -> None:
+        row_id = next((r for r, known in self.row_jobs.items() if known is job), None)
+        if row_id is None or job.open:
+            return
+        del self.row_jobs[row_id]
+        row = self.history.get(row_id)
+        if job.state == FAILED:
+            self.notice.emit(tr("Текст не изменён: {reason}", reason=service.explain(job.why)), "warning")
+        elif job.state == DONE and row and row["text"] == job.text and not row["blocks"]:  # Nobody has changed it.
+            self.history.set_formatted(row_id, job.blocks, job.text)
+            if row_id == self.last.row:
+                self._show_last(markup.to_plain(job.blocks), job.blocks, job.text)
+            self.notice.emit(tr("Текст отформатирован, обычный вариант тоже сохранён"), "info")
+        self.history_changed.emit()
+
+    def _show_last(self, text: str, blocks: list, plain: str) -> None:
+        self.last.text, self.last.blocks, self.last.plain = text, blocks, plain
 
     def _on_file_done(self, number: int, words: list, _seconds: float) -> None:
         if number not in self._again:
@@ -866,7 +894,7 @@ class App(QObject):
         if result.text:
             self.history.change(row_id, result.text, result.lang)
             if row_id == self.last.row:
-                self.last.text, self.last.blocks, self.last.plain = result.text, [], ""
+                self._show_last(result.text, [], "")
             self.notice.emit(tr("Запись распознана заново"), "info")
         else:
             self.notice.emit(tr("Речь не распознана, прежний текст сохранён"), "info")
@@ -876,8 +904,10 @@ class App(QObject):
         """Delete all texts and recordings."""
         self.player.stop()  # It holds the file open.
         left = self.history.clear()
-        self.last.text, self.last.at, self.last.row = "", None, 0
-        self.last.blocks, self.last.plain = [], ""
+        for job in list(self.row_jobs.values()):
+            self.batch.stop(job)
+        self.last.at, self.last.row = None, 0
+        self._show_last("", [], "")
         self.history_changed.emit()
         self.status_changed.emit()
         if left:
@@ -902,7 +932,7 @@ class App(QObject):
             text = apply_dictionary(text, [{"heard": seen, "write": shown}])
             self.history.change(row_id, text)
         if row_id == self.last.row:
-            self.last.text, self.last.blocks, self.last.plain = text, blocks, dictated or ""
+            self._show_last(text, blocks, dictated or "")
         self.history_changed.emit()
         self.notice.emit(tr("Слово добавлено в словарь"), "info")
 
@@ -963,7 +993,7 @@ class App(QObject):
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        busy = self.engine.busy or self.files.busy or self.selection.busy or self.formatter.busy or self.batch.busy
+        busy = self.engine.busy or self.files.busy or self.selection.busy or self.batch.busy
         return self.recording or self.recognising or busy
 
     def _on_engine_state(self, state: str) -> None:
