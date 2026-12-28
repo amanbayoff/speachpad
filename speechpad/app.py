@@ -566,6 +566,7 @@ class App(QObject):
             log.info("Speech recognition leaves the memory for the formatting")
             self.engine.unload()
         self._watch_escape()
+        log.info("Formatting started: %d words", len(result.source.split()))
         self.formatter.ask(
             number,
             result.source,
@@ -702,9 +703,11 @@ class App(QObject):
             typed[-1].text = typed[-1].text[:-1]
         profile = self.profile(now)
         with_shift = profile is not None and profile["paste"] == "ctrl_shift_v"
-        # One paragraph is an ordinary text. A window that needs Ctrl+Shift+V, like a terminal, knows no formatting.
+        # One paragraph is an ordinary text.
         formatted = blocks is not None and (len(blocks) > 1 or len(blocks) == 1 and len(blocks[0].lines) > 1)
-        html = markup.to_html(blocks) if formatted and not with_shift else ""
+        if formatted and with_shift:  # A terminal would run every line as a command.
+            text, formatted = self.last.plain or " ".join(text.split()), False
+        html = markup.to_html(blocks) if formatted else ""
         if self.settings["add_space"] and not text.endswith("\n"):
             text += "\n" if html else " "  # The next phrase continues after a space or in a new paragraph.
         if desktop.insert(text, with_shift, self.settings["restore_clipboard"], **({"html": html} if html else {})):

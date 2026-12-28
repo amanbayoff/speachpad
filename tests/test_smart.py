@@ -192,7 +192,14 @@ def test_the_process_answers_and_ends_with_us(fake):
     assert markup.to_plain(outcome.blocks).replace("\n\n", " ").endswith(UZ.split(". ", 1)[1])
     process = psutil.Process(writer.pid)
     writer.close()
-    assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    assert not runs(process.pid)
+
+
+def runs(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:  # It can end between two questions.
+        return False
 
 
 def test_the_process_ends_when_the_program_disappears(fake):
@@ -206,7 +213,7 @@ def test_the_process_ends_when_the_program_disappears(fake):
     )
     pid = int(subprocess.run([sys.executable, "-c", helper], capture_output=True, timeout=30).stdout)
     end = time.monotonic() + 10
-    while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
+    while runs(pid):
         assert time.monotonic() < end, "it still runs"
         time.sleep(0.05)
 
@@ -445,12 +452,15 @@ def test_the_uzbek_alphabet_comes_last(qt, ready):  # noqa: F811
     assert ready.last.plain.startswith("Бугун йиғилишда")
 
 
-def test_a_terminal_gets_only_plain_text(qt, ready, monkeypatch):  # noqa: F811
+def test_a_terminal_never_gets_new_lines(qt, ready, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app_module.desktop, "program", lambda _: "cmd.exe")
     ready.change(profiles=[{"exe": "cmd.exe", "language": "", "output": "", "alphabet": "", "paste": "ctrl_shift_v"}])
     smart(ready, UZ)
     until(qt, lambda: ready.typed, 30)
-    assert ready.typed[0][1] == "" and not ready.typed[0][0].endswith("\n")
+    assert ready.typed == [(UZ + " ", "")]  # It would run every line as a command.
+    ready.last.text, ready.last.blocks, ready.last.plain = "", [], ""
+    ready.paste_last()
+    assert "\n" not in ready.typed[1][0] and ready.typed[1][1] == ""
 
 
 def test_undo_of_a_formatted_text(qt, ready, monkeypatch):  # noqa: F811
@@ -508,7 +518,7 @@ def test_closing_in_the_middle_keeps_the_text(qt, ready, fake, tmp_path):  # noq
     history = History(tmp_path / "data")
     assert {row["text"] for row in history.search()} == {UZ, SHORT}
     history.close()
-    assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    assert not runs(process.pid)
 
 
 def test_teaching_a_word_in_a_formatted_text(qt, ready):  # noqa: F811

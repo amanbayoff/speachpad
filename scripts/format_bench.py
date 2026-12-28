@@ -112,7 +112,9 @@ def main() -> None:
     parser.add_argument("--ids", default="")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--save", type=Path)
-    parser.add_argument("--patience", type=float, default=1, help="for a software video card: more time than people get")
+    parser.add_argument(
+        "--patience", type=float, default=1, help="for a software video card: more time than people get"
+    )
     options = parser.parse_args()
     options.program = options.program.absolute()
     limit, load, answer = engine.time_limit, engine.LOAD_SECONDS, engine.ANSWER_SECONDS
