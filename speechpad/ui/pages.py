@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDateEdit,
@@ -24,7 +24,9 @@ from speechpad import export
 from speechpad.history import blocks_of
 from speechpad.i18n import tr
 from speechpad.languages import LANGUAGES
+from speechpad.smart import batch, markup, service
 from speechpad.text import translit
+from speechpad.text.change import next_case
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button
@@ -53,6 +55,42 @@ def spaced(number: int) -> str:
     return f"{number:,}".replace(",", "\u00a0")
 
 
+def progress(job) -> str:
+    """Say how far the formatting of a text is, and how it has ended."""
+    if job.open:
+        return tr("Форматирование: {percent} %", percent=job.percent)
+    if job.state != batch.DONE:
+        return tr("Не получилось: {reason}", reason=service.explain(job.why))
+    return tr("Часть текста осталась без форматирования: модель не справилась с ней") if job.plain else ""
+
+
+class LessonBar(QWidget):
+    """Asks, without a window and without a sound, whether a corrected word belongs in the dictionary."""
+
+    def __init__(self, app, place: str):
+        super().__init__()
+        self.app, self.place = app, place
+        self.question = label("", wrap=True)
+        self.yes = button(tr("Запомнить"), lambda: app.answer_lesson(True))
+        self.no = button(tr("Не нужно"), lambda: app.answer_lesson(False))
+        line = row(self.question, self.yes, self.no)
+        line.setStretch(0, 1)
+        line.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(line)
+        app.lesson_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show the first word that is waiting for an answer."""
+        lesson = self.app.lessons[0] if self.app.lessons else None
+        own = lesson is not None and lesson.place == self.place
+        if own:
+            self.question.setText(
+                tr("Всегда писать «{new}» вместо «{old}»?", new=lesson.written, old=lesson.seen),
+            )
+        self.setVisible(own)
+
+
 class HomePage(Page):
     """The record button and the last result."""
 
@@ -78,17 +116,23 @@ class HomePage(Page):
         self.body.addSpacing(6)
         card = Card()
         self.time = label("", "muted")
-        self.text = QTextEdit(readOnly=True)
+        self.text = QTextEdit(readOnly=True, acceptRichText=False)
         self.text.setObjectName("plain")
         self.text.document().setDocumentMargin(0)
         self.text.setPlaceholderText(tr("Здесь появится распознанный текст"))
         self.text.setMinimumHeight(90)
         self.undo = button(tr("Отменить последнее"), app.undo)
-        self.copy = button(tr("Копировать"), app.copy_last, primary=True)
+        self.copy = button(tr("Копировать"), self._copy, primary=True)
+        self.keep = button(tr("Сохранить исправление"), self._keep)
+        self.keep.hide()
+        self._row: int | None = None  # The row whose text a person is correcting, and the time of that text.
+        self._at: datetime | None = None
+        self._filling = False
+        self.text.textChanged.connect(self._edited)
         self.teach = button(tr("В словарь…"), self._teach)
         self.teach.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
         card.add(row(label(tr("Последний результат"), "cardTitle"), None, self.time), self.text)
-        card.add(row(self.copy, self.undo, self.teach, None))
+        card.add(LessonBar(app, "home"), row(self.copy, self.keep, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
         self.model = label("", "ok")
         self.body.addLayout(row(label(tr("Состояние модели"), "muted"), None, self.model))
@@ -97,6 +141,7 @@ class HomePage(Page):
         app.result_ready.connect(self._result)
         app.history_changed.connect(self._result)
         app.settings_changed.connect(self.refresh)
+        self._fill()
         self.refresh()
 
     def refresh(self) -> None:
@@ -126,8 +171,8 @@ class HomePage(Page):
             escape = tr(". Esc — отменить") if app.settings["escape_cancels"] else ""
             hint = tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape
         elif state == "formatting":
-            escape = tr(". Esc — вставить без форматирования") if app.settings["escape_cancels"] else ""
-            hint = tr("Текст готовится к вставке") + escape
+            escape = tr(". Esc — отменить") if app.selection.formatting else tr(". Esc — вставить без форматирования")
+            hint = tr("Текст готовится к вставке") + (escape if app.settings["escape_cancels"] else "")
         elif state == "missing":
             hint = tr("Сначала загрузите модель распознавания")
         elif hold:
@@ -154,11 +199,46 @@ class HomePage(Page):
 
     def _result(self, *_) -> None:
         last = self.app.last
+        if self._row is not None and (self._row != last.row or self._at != last.at) and last.at:
+            self._keep()  # A new text comes. The correction of the one before must not be lost.
+        elif self._row is not None and last.at:
+            return
+        self._fill()
+
+    def _fill(self) -> None:
+        last = self.app.last
+        self._filling, self._row = True, None
         if self.text.toPlainText() != last.text:
             self.text.setPlainText(last.text)
+        self._filling = False
+        self.text.setReadOnly(not last.text)
+        self.keep.hide()
         self.time.setText(when(last.at) if last.at else "")
 
+    def _edited(self) -> None:
+        if not self._filling and self._row is None:
+            self._row, self._at = self.app.last.row, self.app.last.at
+            self.keep.show()
+
+    def _keep(self) -> None:
+        """Save the correction."""
+        if (row_id := self._row) is None:
+            return
+        self._row = None
+        if row_id or self._at == self.app.last.at:  # Without a history only the newest text can be changed.
+            self.app.correct_row(row_id, self.text.toPlainText())
+        self._fill()
+
+    def hidden(self) -> None:
+        """Save the correction when another page is opened."""
+        self._keep()
+
+    def _copy(self) -> None:
+        self._keep()
+        self.app.copy_last()
+
     def _teach(self) -> None:
+        self._keep()
         teach(self.app, self, self.app.last.row, self.text.textCursor().selectedText())
 
 
@@ -309,7 +389,10 @@ class HistoryPage(Page):
         other = button(tr("Как сказано"), switch)
         other.setToolTip(tr("Показать обычный текст до форматирования. Кнопка «Копировать» возьмёт то, что показано"))
         time = label(when(datetime.fromisoformat(entry["at"])), "cardTitle")
-        card.add(row(time, None, *([other] if blocks else []), pill), text)
+        busy = entry["id"] in self.app.row_jobs
+        arrange = button(tr("Остановить") if busy else tr("Отформатировать"), lambda: self.app.format_row(entry["id"]))
+        arrange.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
+        card.add(row(time, None, other if blocks else arrange, pill), text)
         word = button(tr("В словарь…"), lambda: teach(self.app, self, entry["id"], text.selectedText()))
         word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
         word.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
@@ -322,6 +405,9 @@ class HistoryPage(Page):
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
         card.add(row(play, copy, word, again, None, delete))
+        if busy:
+            card.add(label(tr("Форматируется…"), "muted"))
+            again.setEnabled(False)
         return card
 
     def _choose_language(self, place: QPushButton, row_id: int) -> None:
@@ -355,7 +441,7 @@ class HistoryPage(Page):
 
 
 class ConverterPage(Page):
-    """Uzbek alphabets."""
+    """A text from anywhere: its Uzbek alphabet, its formatting, small and capital letters."""
 
     MODES = {
         "cyrillic": ("Латиница", "Кириллица", translit.latin_to_cyrillic, translit.cyrillic_to_latin),
@@ -363,9 +449,12 @@ class ConverterPage(Page):
     }
 
     def __init__(self, app):
-        super().__init__(tr("Конвертер письменности"))
+        super().__init__(tr("Конвертер текста"))
         self.app = app
         self.mode, self.back = "cyrillic", False
+        self.blocks: list = []  # The result with its formatting.
+        self.job = None  # A text that is being formatted.
+        self._case = False  # Whether the result comes from the button for the letters: the next press goes on with it.
         group = QButtonGroup(self)
         chips = []
         for key, text in (("cyrillic", tr("Латиница ↔ Кириллица")), ("new", tr("Старая ↔ Новая латиница"))):
@@ -382,35 +471,90 @@ class ConverterPage(Page):
         grid.setSpacing(12)
         for column, (title, field) in enumerate(((tr("Исходный текст"), self.source), (tr("Результат"), self.target))):
             field.setMinimumHeight(260)
+            field.setAccessibleName(title)
             grid.addLayout(row(label(title, "cardTitle"), None, self.names[column]), 0, column)
             grid.addWidget(field, 1, column)
             grid.setColumnStretch(column, 1)
         self.body.addLayout(grid, 1)
         self.convert = button(tr("Преобразовать  →"), self._convert, primary=True)
-        self.convert.setEnabled(False)
-        self.source.textChanged.connect(lambda: self.convert.setEnabled(bool(self.source.toPlainText().strip())))
-        copy = button(tr("Копировать"), lambda: QGuiApplication.clipboard().setText(self.target.toPlainText()))
-        self.body.addLayout(row(None, self.convert, button(tr("⇄ Поменять местами"), self._swap), copy, None))
+        self.format = button(tr("Отформатировать"), self._format)
+        self.format.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
+        self.case = button(tr("Сменить регистр"), self._next_case)
+        self.case.setToolTip(tr("Как Shift+F3 в Word: строчные, как в предложении, ПРОПИСНЫЕ"))
+        self.swap = button(tr("⇄ Поменять местами"), self._swap)
+        self.copy = button(tr("Копировать"), lambda: app.copy(self._result(), self.blocks))
+        self.state = label("", "muted", wrap=True)
+        self.body.addLayout(row(None, self.convert, self.format, self.case, None))
+        self.body.addLayout(row(None, self.swap, self.copy, None))
+        self.body.addWidget(self.state)
+        self.source.textChanged.connect(self._edited)
+        app.batch.changed.connect(self._progress)
         self._names()
+        self._buttons()
 
     def _names(self) -> None:
         pair = self.MODES[self.mode][:2]
         for name, text in zip(self.names, pair[::-1] if self.back else pair, strict=True):
             name.setText(tr(text))
 
+    def _buttons(self) -> None:
+        there, busy = bool(self.source.toPlainText().strip()), self.job is not None
+        for control in (self.convert, self.case, self.swap):
+            control.setEnabled((there or control is self.swap) and not busy)
+        self.format.setEnabled(there or busy)
+        self.format.setText(tr("Остановить") if busy else tr("Отформатировать"))
+        self.copy.setEnabled(bool(self.target.toPlainText()))
+
+    def _edited(self) -> None:
+        self._case = False
+        self._buttons()
+
+    def _result(self) -> str:
+        return markup.to_plain(self.blocks) if self.blocks else self.target.toPlainText()
+
+    def _show(self, text: str, blocks: list | None = None) -> None:
+        self.blocks, self._case = blocks or [], False
+        self.target.setHtml(markup.to_html(blocks)) if blocks else self.target.setPlainText(text)
+        self.state.clear()
+        self._buttons()
+
     def _set_mode(self, mode: str) -> None:
         self.mode, self.back = mode, False
-        self.target.clear()
+        self._show("")
         self._names()
 
     def _convert(self) -> None:
-        self.target.setPlainText(self.MODES[self.mode][3 if self.back else 2](self.source.toPlainText()))
+        self._show(self.MODES[self.mode][3 if self.back else 2](self.source.toPlainText()))
+
+    def _next_case(self) -> None:
+        self._show(next_case(self._result() if self._case else self.source.toPlainText()))
+        self._case = True
 
     def _swap(self) -> None:
         self.back = not self.back
-        self.source.setPlainText(self.target.toPlainText())
-        self.target.clear()
+        self.source.setPlainText(self._result())
+        self._show("")
         self._names()
+
+    def _format(self) -> None:
+        if self.job:
+            self.app.batch.stop(self.job)
+            return
+        text = self.source.toPlainText()
+        self._show("")
+        if job := self.app.format_later(text):
+            self.job = job
+            self._progress(job)
+
+    def _progress(self, job) -> None:
+        if job is not self.job:
+            return
+        if not job.open:
+            self.job = None
+            if job.state == batch.DONE:
+                self._show("", job.blocks)
+        self.state.setText(progress(job))
+        self._buttons()
 
 
 class Bars(QWidget):

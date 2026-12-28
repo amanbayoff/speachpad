@@ -1,0 +1,107 @@
+# Made-up texts that somebody has written, not dictated: for `scripts/format_bench.py --written`.
+# "@ id | language | kind | what must stay". A line "@@" does not exist here: empty lines belong to the text.
+
+@ w-uz-01 | uz | abzasli | 20-oktabr; 3; Dilshod; kelmaydi; ?!
+Assalomu alaykum, hamkasblar! Ertaga soat 10:00 da yig'ilish bo'ladi, unda yangi loyihaning birinchi bosqichini muhokama qilamiz. Dilshod aka kelmaydi, u 20-oktabr kuniga qadar safarda.
+
+Yig'ilishga 3 ta hujjat olib keling: shartnoma, smeta va ish jadvali. Nega hali ham jadval tayyor emas?! Iltimos, bugun kechgacha yuboring... Rahmat.
+
+@ w-uz-02 | uz | ro'yxatli | 1500000; 2; olinmaydi
+Ta'mirlash uchun kerakli narsalar:
+- bo'yoq, 2 chelak
+- gipsokarton
+- mix va shurup
+
+Umumiy xarajat 1500000 so'mdan oshmasligi kerak, usta haqi bunga kirmaydi va oldindan pul olinmaydi. Ishni dushanba kuni boshlaymiz, chunki yakshanba kuni bozor yopiq bo'ladi.
+
+@ w-uz-03 | uz | belgisiz | 7; Nodir; emas
+bugun ishxonada yangi printer o'rnatildi lekin u hali tarmoqqa ulangan emas Nodir aka ertaga soat 7 da kelib sozlab beradi ungacha eski printerdan foydalanib turinglar qog'oz omborxonada bor
+
+@ w-uz-04 | uz | qisqa | non; sut; tuxum
+Do'konga borganda non, sut, tuxum, guruch va choy olib kelishni unutma, pul stol ustida turibdi.
+
+@ w-uz-05 | uz | bo'linmagan | 2; 45; bermang; info@maktab.uz; https://maktab.uz/qabul
+Maktabimizga qabul boshlandi. Hujjatlar 2 iyundan qabul qilinadi. Bola 6 yoshga to'lgan bo'lishi kerak. Ariza https://maktab.uz/qabul sahifasida to'ldiriladi yoki info@maktab.uz manziliga yuboriladi. Bir sinfda 45 nafargacha o'quvchi bo'ladi. Hujjatlarning asl nusxasini hech kimga bermang, faqat nusxasini topshiring. Suhbat 15 daqiqa davom etadi, unda ota-ona ham qatnashadi. Natija bir hafta ichida telefon orqali aytiladi. Savollaringiz bo'lsa, qabulxonaga qo'ng'iroq qiling.
+
+@ w-uz-06 | uz | кирилл абзасли | 12; Баҳром; йўқ; «Навбаҳор»
+Маҳалламизда ҳашар эълон қилинди. Ҳамма эрталаб соат 8 да «Навбаҳор» чойхонаси олдида йиғилади. Баҳром ака 12 та кўчат олиб келади, белкурак эса ҳар кимда ўзиники бўлсин.
+
+Болаларни олиб келиш мумкин, лекин катта йўл ёнида уларни ёлғиз қолдирманг. Ёмғир ёғса, ҳашар кейинги шанбага кўчирилади, бошқа ўзгариш йўқ.
+
+@ w-uz-07 | uz | кирилл белгисиз | 4; Зуҳра; олмадим
+кеча кутубхонага бориб 4 та китоб олдим улардан бири тарих ҳақида иккитаси эртак ва биттаси математика лекин луғат олмадим чунки уни Зуҳра опа олиб кетган экан китобларни икки ҳафтадан кейин қайтариш керак
+
+@ w-uz-08 | uz | raqamli | 1.; 2.; 3.; 250
+Qanday ulanadi:
+1. Qutini oching.
+2. Simni rozetkaga ulang.
+3. Yashil chiroq yonguncha kuting.
+
+Agar chiroq yonmasa, simni almashtirib ko'ring yoki do'konga qaytaring. Kafolat bir yil amal qiladi, chekni yo'qotmang, usiz almashtirib bo'lmaydi va 250 ming so'm to'lashga to'g'ri keladi.
+
+@ w-uz-09 | uz | ko'p sonli | non; go'sht; 5; 3
+Mehmonlar uchun kerak bo'ladi: 5 kilo go'sht, 3 kilo guruch, 2 ta tarvuz, non, meva va shirinlik. Stollarni ertalab qo'yamiz, stullarni qo'shnidan so'rab olamiz. Musiqa kerak emas.
+
+@ w-kk-01 | kk | абзасты | 15; Айнұр; алмаса; 14:30
+Құрметті ата-аналар! Жиналыс 15 қараша күні сағат 14:30-да мектеп залында өтеді. Айнұр Серікқызы балалардың оқу нәтижесі туралы айтады, ал директор жөндеу жұмыстарын түсіндіреді.
+
+Жиналысқа кешікпей келіңіздер, өйткені зал сағат 16:00-ге дейін ғана бос. Кім келе алмаса, алдын ала хабарласын. Кешіккендер үшін қайта жиналыс болмайды.
+
+@ w-kk-02 | kk | белгісіз | 6; Ерлан; емес
+біз демалыста көлге барамыз жолға таңғы 6 да шығамыз Ерлан көлігін жүргізеді мен тамақ дайындаймын шатыр мен ұйықтайтын қапты ұмытпаңдар балық аулау міндетті емес кешке от жағып ән айтамыз
+
+@ w-kk-03 | kk | тізімді | 3; 500; жоқ
+Дүкенге керек заттар:
+- дәптер, 10 дана
+- қалам, 3 қорап
+- желім
+
+Барлығы 500 теңгеден қымбат болмасын, өйткені қосымша ақша жоқ және келесі төлем тек айдың соңында келеді. Чекті міндетті түрде сақтап, маған әкеліп беріңдер.
+
+@ w-kk-04 | kk | бөлінбеген | 3; 20; алмайды; https://kitap.kz
+Қаламызда жаңа кітапхана ашылды. Ол үш қабаттан тұрады. Бірінші қабатта балалар бөлмесі бар, екінші қабатта оқу залы орналасқан, үшінші қабатта компьютерлер тұр. Кітапхана дүйсенбіден басқа күндері сағат 20:00-ге дейін жұмыс істейді. Кітапты үйге 3 аптаға алуға болады, бірақ сирек кітаптарды ешкім алып кете алмайды. Тізімді https://kitap.kz сайтынан көруге болады. Тіркелу тегін, жеке куәлік керек.
+
+@ w-kk-05 | kk | қысқа | нан; сүт; май
+Ертең таңғы асқа нан, сүт, май, жұмыртқа және бал сатып алуды ұмытпа, дүкен тоғызда ашылады.
+
+@ w-ru-01 | ru | с абзацами | 18; Ольга; не; г. Алматы; ул. Абая; т. д.
+Добрый день! Напоминаю, что доставка будет 18 мая по адресу: г. Алматы, ул. Абая, д. 5. Ольга Петровна встретит курьера, но до обеда ей не звоните: она на совещании.
+
+Проверьте упаковку, документы, комплектность и т. д. Если что-то не так — сразу пишите мне... Хорошо?
+
+@ w-ru-02 | ru | без знаков | 5; Андрей; не; нельзя
+завтра переезжаем в новый офис грузчики придут к 9 утра коробки подпишите заранее Андрей отвечает за серверы их нельзя переворачивать цветы везём сами на такси в старом офисе ничего не оставляем ключи сдаём охране до 5 вечера
+
+@ w-ru-03 | ru | списком | 1); 2); 3); 40
+План на неделю:
+1) закончить отчёт
+2) позвонить в банк
+3) забрать документы
+
+Отчёт нужно сдать до пятницы, иначе премии не будет. В банк лучше звонить утром, потому что после обеда ждать приходится минут 40, а то и больше. Документы отдадут только по паспорту.
+
+@ w-ru-04 | ru | сплошной | 3; 1200; Ирина; не; «Парус»
+Мы три дня жили в гостинице «Парус» на берегу. Номер чистый, вид отличный, завтрак входит в стоимость. Ирина сказала, что в прошлом году тут было шумно, но сейчас тихо. До моря идти 3 минуты. Из минусов — слабый интернет и дорогая парковка, 1200 рублей в сутки. Бассейн не подогревают, поэтому детям было холодно. Персонал вежливый, проблемы решают быстро. На ресепшене говорят по-английски. Мы бы вернулись сюда ещё раз, но не в августе, когда много народу.
+
+@ w-ru-05 | ru | письмо строками | 27; не; 300
+Уважаемые жители! С 27 июня в нашем доме начинается ремонт
+лифтов, поэтому первые две недели лифт в третьем подъезде
+работать не будет. Просим заранее заказать доставку тяжёлых
+вещей или договориться с соседями из второго подъезда.
+Стоимость ремонта составит 300 рублей с квартиры.
+
+@ w-ru-06 | ru | коротко | молоко; хлеб; сыр
+Купи по дороге молоко, хлеб, сыр, помидоры и что-нибудь к чаю, только не печенье.
+
+@ w-ru-07 | ru | диалог | —; !; ?
+— Ты уже отправил письмо?
+— Нет ещё.
+— Почему?!
+
+После этого разговора я понял, что лучше делать всё сразу, а не откладывать на вечер: вечером всегда находится что-нибудь поважнее. С тех пор отвечаю на письма утром.
+
+@ w-ru-08 | ru | перечень | 2; 4; Сергей; не
+Для похода нужно взять: палатку, 2 спальника, котелок, спички, аптечку и 4 литра воды. Сергей возьмёт карту и компас. Телефоны ловить не будут, поэтому предупредите родных.
+
+@ w-ru-09 | ru | поиск "кавычки" (скобки) | "Осень"; (первый этаж); 50%; №7; iPhone; C#
+Выставка "Осень" открыта в зале №7 (первый этаж). Билеты со скидкой 50% продаются только по будням; детям до 7 лет вход свободный. iPhone и другие телефоны лучше выключить. Кружок программирования на C# переехал на второй этаж, расписание не изменилось.

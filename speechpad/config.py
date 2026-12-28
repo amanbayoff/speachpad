@@ -10,8 +10,9 @@ from speechpad import computer, wake_words
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
-from speechpad.text.commands import ACTIONS, DEFAULT_COMMANDS
+from speechpad.text.commands import ACTIONS, COMMANDS_VERSION, DEFAULT_COMMANDS, with_new
 from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
+from speechpad.text.learn import MAX_REJECTED, MOST_LETTERS
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ DEFAULTS = {
     "hotkey2_language": "auto",
     "hotkey2_output": "",
     "hotkey_paste": "",
+    "hotkey_alphabet": "",
+    "hotkey_case": "",
     "add_space": True,
     "restore_clipboard": True,
     "output": "e2e",
@@ -53,8 +56,11 @@ DEFAULTS = {
     "commands_enabled": True,
     "command_languages": ["uz", "ru", "kk"],
     "commands": DEFAULT_COMMANDS,
+    "commands_version": COMMANDS_VERSION,
     "dictionary_enabled": True,
     "dictionary": [],
+    "learn_words": True,
+    "dictionary_rejected": [],  # Corrections that the person does not want in the dictionary.
     "snippets_enabled": True,
     "snippet_variables": False,
     "snippets": [],
@@ -69,6 +75,7 @@ DEFAULTS = {
     "ai_prompt": "",
     "smart_always": False,
     "smart_hotkey": "",
+    "smart_selected_hotkey": "",
     "smart_device": "auto",
     "wake_enabled": False,
     "wake_word": wake_words.DEFAULT,
@@ -105,6 +112,7 @@ PROFILE = {
     "output": ("", "e2e", "raw"),
     "alphabet": ("", "old", "new", "cyrillic"),
     "paste": ("ctrl_v", "ctrl_shift_v"),
+    "smart": ("", "always", "never"),  # The formatting. Profiles of older versions do not have it.
 }
 
 
@@ -144,6 +152,8 @@ def _valid(key: str, value) -> bool:
         return 50 <= value <= 98
     if key == "snippets":  # The limits keep the file far below MAX_FILE.
         return _rows(value, MAX_SNIPPETS, {"phrase": MAX_PHRASE, "text": MAX_TEXT}, {})
+    if key == "dictionary_rejected":
+        return _rows(value, MAX_REJECTED, {"heard": MOST_LETTERS, "write": MOST_LETTERS}, {})
     if key == "fillers":
         return _rows(value, MAX_FILLERS, {"word": MAX_FILLER}, {"lang": ("all", "uz", "ru", "kk"), "where": PLACES})
     if key == "profiles":
@@ -172,8 +182,15 @@ def clean(data: object, defaults: dict | None = None) -> dict:
     result = copy.deepcopy(DEFAULTS) | (defaults or {})
     if isinstance(data, dict):
         for key, value in data.items():
+            if key == "profiles" and isinstance(value, list):
+                value = [{"smart": ""} | row if isinstance(row, dict) else row for row in value]
             if key in DEFAULTS and _valid(key, value):
                 result[key] = value
+        if (version := data.get("commands_version", 0)) != COMMANDS_VERSION:
+            version = version if type(version) is int else 0
+            phrases = [snippet["phrase"] for snippet in result["snippets"]]
+            result["commands"] = with_new(result["commands"], version, phrases, MAX_ROWS)
+            result["commands_version"] = COMMANDS_VERSION
     if result["language"] not in result["languages"]:
         result["language"] = result["languages"][0]
     return result

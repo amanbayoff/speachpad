@@ -23,7 +23,9 @@ CARD = GpuInfo("Test card", 8 << 30, 1 << 30, 7 << 30, 12_080)
 def qt():
     qt = QApplication.instance() or QApplication([])
     qt.setStyle("Fusion")
-    return qt
+    yield qt
+    # The clipboard of the "offscreen" platform lives longer than Python, and what Python has put there does not.
+    qt.clipboard().clear()
 
 
 class FakeEngine(QObject):

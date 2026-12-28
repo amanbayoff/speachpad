@@ -7,6 +7,9 @@ import zipfile
 from html import escape as _escape
 from pathlib import Path
 
+from speechpad.smart import markup
+from speechpad.smart.markup import Block
+
 MAX_CUE_SECONDS = 6.0
 MAX_CUE_LETTERS = 84
 # The key of a format: its title and the extension of the file.
@@ -18,6 +21,7 @@ KINDS = {
     "srt": ("Субтитры SRT", "srt"),
     "vtt": ("Субтитры VTT", "vtt"),
 }
+FORMATTED = ("txt", "md", "docx")  # These can hold paragraphs, titles and lists. The others need the times.
 Line = list[tuple[str, float, float]]
 
 
@@ -70,11 +74,29 @@ def to_timed_text(lines: list[Line]) -> str:
     return "\n".join(f"[{short_clock(line[0][1])}] {plain_text([line])}" for line in lines if line)
 
 
+def _escaped(text: str) -> str:
+    text = re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", text)
+    return re.sub(r"^(\s*\d*)([-+.)])(?=\s)", r"\1\\\2", text)  # The beginning of a list.
+
+
 def to_markdown(lines: list[Line], title: str) -> str:
     """Return a heading and one paragraph for each line, with its beginning in bold."""
-    escaped = lambda text: re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", text)  # noqa: E731
-    parts = [f"**[{short_clock(line[0][1])}]** {escaped(plain_text([line]))}" for line in lines if line]
-    return "\n\n".join([f"# {escaped(' '.join(title.split()))}", *parts]) + "\n"
+    parts = [f"**[{short_clock(line[0][1])}]** {_escaped(plain_text([line]))}" for line in lines if line]
+    return "\n\n".join([f"# {_escaped(' '.join(title.split()))}", *parts]) + "\n"
+
+
+def blocks_to_markdown(blocks: list[Block], title: str) -> str:
+    """Return a formatted text under a heading."""
+    parts = [f"# {_escaped(' '.join(title.split()))}"]
+    for block in blocks:
+        lines = [_escaped(line) for line in block.lines]
+        if block.kind == markup.TITLE:
+            parts.append(f"## {lines[0]}")
+        elif block.kind == markup.LIST:
+            parts.append("\n".join(f"- {line}" for line in lines))
+        else:
+            parts.append("  \n".join(f"**{line}**" if block.lead else line for line in lines))
+    return "\n\n".join(parts) + "\n"
 
 
 def to_vtt(cues: list[tuple[float, float, str]]) -> str:
@@ -111,7 +133,11 @@ _TYPES = (
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType='
-    '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    '<Override PartName="/word/styles.xml" ContentType='
+    '"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+    '<Override PartName="/word/numbering.xml" ContentType='
+    '"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>'
 )
 _RELS = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -121,30 +147,80 @@ _RELS = (
 )
 
 
-def _docx(path: str, text: str) -> None:
-    clean = "".join(c for c in text if c in "\n\t" or ord(c) >= 32)
-    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{_xml(p)}</w:t></w:r></w:p>' for p in clean.split("\n"))
+_PARTS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + "".join(
+        f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{name}" '
+        f'Target="{name}.xml"/>'
+        for i, name in enumerate(("styles", "numbering"), 1)
+    )
+    + "</Relationships>"
+)
+_SPACE = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_STYLES = (
+    f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles {_SPACE}>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
+    '<w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="22"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/>'
+    '<w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr>'
+    '<w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:basedOn w:val="Normal"/>'
+    '<w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:contextualSpacing/></w:pPr></w:style></w:styles>'
+)
+_NUMBERING = (
+    f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering {_SPACE}>'
+    '<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0">'
+    '<w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/>'
+    '<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>'
+    '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
+)
+
+
+def _paragraph(lines: list[str], style: str = "", bold: bool = False) -> str:
+    look = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
+    text = "<w:br/>".join(
+        f'<w:t xml:space="preserve">{_xml("".join(c for c in x if c == chr(9) or ord(c) >= 32))}</w:t>' for x in lines
+    )
+    return f"<w:p>{look}<w:r>{'<w:rPr><w:b/></w:rPr>' if bold else ''}{text}</w:r></w:p>"
+
+
+def _docx(path: str, paragraphs: list[str]) -> None:
     document = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f"<w:body>{body}</w:body></w:document>"
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {_SPACE}>'
+        f"<w:body>{''.join(paragraphs)}</w:body></w:document>"
     )
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", _TYPES)
         archive.writestr("_rels/.rels", _RELS)
+        archive.writestr("word/_rels/document.xml.rels", _PARTS)
+        archive.writestr("word/styles.xml", _STYLES)
+        archive.writestr("word/numbering.xml", _NUMBERING)
         archive.writestr("word/document.xml", document)
 
 
-def save(path: str, kind: str, lines: list[Line], title: str) -> None:
-    """Write a transcript in one of the `KINDS`."""
+def _blocks_to_word(blocks: list[Block]) -> list[str]:
+    result = []
+    for block in blocks:
+        if block.kind == markup.LIST:
+            result += [_paragraph([line], "ListBullet") for line in block.lines]
+        else:
+            result.append(_paragraph(block.lines, "Heading2" if block.kind == markup.TITLE else "", block.lead))
+    return result
+
+
+def save(path: str, kind: str, lines: list[Line], title: str, blocks: list[Block] | None = None) -> None:
+    """Write a transcript in one of the `KINDS`. The formats that can do it take the formatted text, if there is one."""
+    blocks = blocks if kind in FORMATTED else None
     if kind == "docx":
-        _docx(path, plain_text(lines))
+        plain = plain_text(lines).split("\n")
+        _docx(path, _blocks_to_word(blocks) if blocks else [_paragraph([line]) for line in plain])
         return
     words = [word for line in lines for word in line]
     text = {
-        "txt": lambda: plain_text(lines),
+        "txt": lambda: markup.to_plain(blocks) if blocks else plain_text(lines),
         "txt_time": lambda: to_timed_text(lines),
-        "md": lambda: to_markdown(lines, title),
+        "md": lambda: blocks_to_markdown(blocks, title) if blocks else to_markdown(lines, title),
         "srt": lambda: to_srt(make_cues(words)),
         "vtt": lambda: to_vtt(make_cues(words)),
     }[kind]()

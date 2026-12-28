@@ -47,7 +47,7 @@ Interfeys rus, o'zbek (lotin va kirill) va qozoq tillarida.
 | Boshqa tilda yozish | **Горячие клавиши → Вторая клавиша записи**: masalan, asosiy tugma o'zbekcha, ikkinchisi ruscha |
 | Oxirgi matnni yana qo'yish | **Горячие клавиши → Повторная вставка** ga tugma tanlang |
 | Interfeys tili (rus, o'zbek lotin/kirill, qozoq) | **Настройки → Вид и запуск → Язык интерфейса** |
-| Har dasturga alohida sozlama | **Настройки → Профили программ**: til, matn turi, o'zbek yozuvi va qo'yish usuli (`Ctrl+V` yoki `Ctrl+Shift+V`) |
+| Har dasturga alohida sozlama | **Настройки → Профили программ**: til, matn turi, o'zbek yozuvi, formatlash va qo'yish usuli (`Ctrl+V` yoki `Ctrl+Shift+V`) |
 | Gapirayotganda musiqani pasaytirish | **Настройки → Микрофон и звук → Приглушать звук компьютера** |
 | «Eee», «ну», «короче» ni olib tashlash | **Настройки → Языки и текст → Слова-паразиты**. Ro'yxatni o'zgartirsa bo'ladi |
 | Yozishni bekor qilish | yozish paytida `Esc`: matn hech qayerga yozilmaydi |
@@ -62,7 +62,10 @@ Interfeys rus, o'zbek (lotin va kirill) va qozoq tillarida.
 | Tarixni saralash va saqlash | **История**: til va sana bo'yicha tanlang, **Сохранить…** TXT yoki CSV qiladi |
 | Tarixni tozalash | **История → Очистить историю** |
 | Audio yoki videodan matn | **Файлы** bo'limiga bir yoki bir nechta faylni tashlang. So'zni bossangiz, o'sha joydan eshitiladi. TXT (vaqti bilan ham), DOCX, Markdown, SRT yoki VTT qilib saqlang |
-| Yozuvni almashtirish | **Конвертер**: o'zbek yozuvlari o'rtasida matn o'girish |
+| Istalgan dasturdagi tayyor matnni tartiblash | matnni belgilab, tugmangizni bosing: **Горячие клавиши → Выделенный текст → Отформатировать** (pastga qarang). Yoki alohida "formatla" deb ayting |
+| Belgilangan matnning alifbosi yoki harf kattaligini almashtirish | o'sha joyda ikkita alohida tugma. Harf kattaligi Word'dagi Shift+F3 kabi aylanadi |
+| Dastur ichida matn bilan ishlash | **Конвертер**: o'zbek yozuvlari, formatlash, harf kattaligi, formati bilan nusxalash |
+| Oxirgi natijani tuzatish | **Главная** sahifasida matnni bosib tuzating va **Сохранить исправление** ni bosing. So'z tuzatilgan bo'lsa, dastur uni lug'atga qo'shishni taklif qiladi |
 | Necha so'z diktovka qilingani | **Статистика** |
 | Windows bilan birga ochilishi | **Настройки → Вид и запуск** |
 | Xotirani bo'shatish | **Настройки → Модели и память → Освободить**; odatda 15 daqiqadan keyin o'zi bo'shaydi |
@@ -85,6 +88,16 @@ Odatda o'chiq. **Настройки → Слово пробуждения** da y
 ### Videokarta (ixtiyoriy)
 
 NVIDIA kartasi bo'lsa, birinchi ochilishda yoki **Настройки → Модели и память** bo'limida uning modelini (≈3,1 GB) yuklash mumkin. Protsessor modeli shart emas, bittasi yetarli. Ikkalasi ham bo'lsa, videokarta xato berganda dastur o'zi protsessorga o'tadi. O'lchovda ikki modelning aniqligi bir xil chiqdi.
+
+### Aqlli formatlash (ixtiyoriy)
+
+Kompyuteringizdagi kichik til modeli matnga belgi, abzas, ro'yxat va sarlavha qo'yadi. Odatda o'chiq. Modeli (≈1 GB) **Настройки → Умное форматирование** da bir marta yuklanadi, keyin internet kerak emas. So'zlaringiz o'zgarmaydi: dastur javobni tekshiradi, biror narsa mos kelmasa, matn oddiy holida qoladi.
+
+- **Diktovka:** formatlab yozish tugmasini tanlang yoki «Всегда форматировать» ni yoqing. Har dastur uchun alohida ham tanlasa bo'ladi: **Профили программ**.
+- **Istalgan dasturdagi tayyor matn:** 5 dan 3000 so'zgacha matnni belgilab, tugmani bosing. Abzas, ro'yxat va alifbo saqlanadi, sarlavha qo'shilmaydi. `Esc` to'xtatadi, eski matn `Ctrl+Z` bilan qaytadi.
+- Shu orada oyna yoki belgilangan joy o'zgarsa, tayyor matn buferda turadi. Jadval va terminalga tegilmaydi. Asl matndagi qalin shrift va ranglar saqlanmaydi.
+- **История → Отформатировать:** oddiy varianti ham qoladi.
+- **Файлы → Отформатировать:** yozuv matni sarlavhali abzaslarga bo'linadi va TXT, DOCX, Markdown'ga shunday saqlanadi. Subtitr va so'zlarning vaqti o'zgarmaydi.
 
 ### SI tuzatishi (ixtiyoriy)
 

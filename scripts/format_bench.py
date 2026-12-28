@@ -1,7 +1,7 @@
 """Measures the offline formatting with the made-up dictations of tests/format/corpus.txt.
 
     python scripts/format_bench.py <speechpad-format> <model.gguf> [--part test] [--style keep,rewrite] [--ids uz-01,ru-02]
-        [--device cpu] [--save folder] [--patience 1]
+        [--device cpu] [--save folder] [--patience 1] [--written]
 
 What a program can check is checked here: words, numbers, names, negations, language, alphabet, time and memory. Whether
 a text reads better has to be judged by a person: `--save` writes every text next to its result.
@@ -21,21 +21,22 @@ import psutil
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from speechpad.languages import guess_language
-from speechpad.smart import engine, markup, plan
+from speechpad.smart import engine, markup, plan, ready
 from speechpad.smart.engine import CPU, Failure, Writer
 
 ENABLED = ["uz", "kk", "ru"]
 CORPUS = Path(__file__).parents[1] / "tests" / "format" / "corpus.txt"
+WRITTEN = CORPUS.with_name("ready.txt")
 
 
-def corpus() -> list[dict]:
+def corpus(path: Path = CORPUS) -> list[dict]:
     """Read the texts."""
     texts = []
-    for block in CORPUS.read_text(encoding="utf-8").split("\n@ ")[1:]:
+    for block in path.read_text(encoding="utf-8").split("\n@ ")[1:]:
         head, text = block.split("\n", 1)
-        name, lang, part, kind, keep = (field.strip() for field in head.split("|"))
+        name, lang, *part, kind, keep = (field.strip() for field in head.split("|"))
         texts.append(
-            {"id": name, "lang": lang, "part": part, "kind": kind, "text": text.strip()}
+            {"id": name, "lang": lang, "part": "".join(part), "kind": kind, "text": text.strip()}
             | {"keep": [k.strip() for k in keep.split(";")]}
         )
     return texts
@@ -110,6 +111,9 @@ def main() -> None:
     parser.add_argument("--part", default="test")
     parser.add_argument("--style", default="keep")
     parser.add_argument("--ids", default="")
+    parser.add_argument(
+        "--written", action="store_true", help="texts of ready.txt, as the program treats selected text"
+    )
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--save", type=Path)
     parser.add_argument(
@@ -126,8 +130,12 @@ def main() -> None:
     writer = Writer(options.program, options.model, device)
     peak = Peak(writer.pid)
     print(f"device {device.id} {device.name}, loaded in {writer.load_seconds:.1f} s")
+    if options.written:
+        options.part = ""
     chosen = [
-        t for t in corpus() if t["part"] == options.part and (not options.ids or t["id"] in options.ids.split(","))
+        t
+        for t in corpus(WRITTEN if options.written else CORPUS)
+        if t["part"] == options.part and (not options.ids or t["id"] in options.ids.split(","))
     ]
     for style in options.style.split(","):
         marks, report = defaultdict(list), []
@@ -135,7 +143,10 @@ def main() -> None:
             started = time.monotonic()
             count = len(item["text"].split())
             try:
-                outcome = engine.write(writer, item["text"], item["lang"], style)
+                if options.written:
+                    outcome = ready.write(writer, item["text"], item["lang"])
+                else:
+                    outcome = engine.write(writer, item["text"], item["lang"], style)
                 result = check(item, outcome.blocks) | {"failed": ""}
                 shown = show(outcome.blocks)
             except Failure as error:
@@ -159,7 +170,9 @@ def main() -> None:
             )
         if options.save:
             options.save.mkdir(parents=True, exist_ok=True)
-            (options.save / f"{options.model.stem}-{style}-{options.part}.txt").write_text("\n".join(report), "utf-8")
+            (options.save / f"{options.model.stem}-{style}-{options.part or 'written'}.txt").write_text(
+                "\n".join(report), "utf-8"
+            )
     print(f"memory: {peak.all / 2**20:.0f} MiB at most, {peak.own / 2**20:.0f} MiB of its own")
     writer.close()
 

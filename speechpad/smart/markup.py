@@ -5,6 +5,7 @@ lists. So whatever the model or a broken driver writes, nothing but the dictated
 """
 
 import html
+import re
 from dataclasses import dataclass, field
 
 from speechpad.smart.plan import _AND, SOFT, Plan, fold, shown, simple
@@ -17,6 +18,8 @@ _SMALL = {  # Words of a title that say nothing by themselves.
     "ru": "и в во на с со о об для по к из от за до у при над под или как что план список письмо отчёт рецепт",
 }
 _SMALL = {lang: set(words.split()) for lang, words in _SMALL.items()}
+
+_PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['ʻʼ‘’`´-][^\W\d_]*)*")  # Not an address.
 
 TITLE_GAP = 2  # So many words may be left out between two words of a title.
 
@@ -126,6 +129,42 @@ def _written(plan: Plan, line: Line, names: set[str], drop_and: bool, capitals: 
     return "".join(out)
 
 
+def _with_own_marks(plan: Plan, line: Line, capitals: bool = False, before_list: bool = False) -> str:
+    """Return a line of a text that somebody has written: everything stays, the model only fills what is missing."""
+    first, out = True, []
+    for number, (i, after) in enumerate(line.words):
+        word, own = shown(plan.words[i]), plan.own[i]
+        if (first or capitals and i in line.capitals) and word == word.lower() and _PLAIN_WORD.fullmatch(word):
+            word = word[:1].upper() + word[1:]
+        last = number + 1 == len(line.words)
+        if last and before_list and own.strip() in ("", *".,;:-–—"):
+            own = ":"
+        first = bool(after) and after[0] in ".!?…"
+        if own:
+            after = own  # "prof. Karimov": after a short word a full stop may mean something else.
+            first = own[-1] in "!?…" or own == "." and len(word) >= 4
+        elif plan.punctuated:  # Its sentences end where the person has ended them.
+            after = plan.comma(i, i + 1, after) if after in (",", " —") and not last else ""
+            first = False
+        elif after == "-":
+            after = ""
+        out.append(plan.heads[i] + word + after)
+    return " ".join(out)
+
+
+def _whole_sentences(plan: Plan, lines: list[Line]) -> list[Line]:
+    """Take back the ends of paragraphs that would cut a sentence of the person."""
+    result: list[Line] = []
+    for line in lines:
+        before = result[-1] if result else None
+        if before and not before.item and not line.item and plan.own[before.words[-1][0]][-1:] not in (*".!?…:",):
+            before.words[-1] = (before.words[-1][0], "")
+            before.words += line.words
+        else:
+            result.append(line)
+    return result
+
+
 def title_fits(title: str, plan: Plan) -> str:
     """Return the title when it says nothing that was not dictated, else an empty text."""
     title = title.strip().rstrip(".:;,").strip()
@@ -193,17 +232,22 @@ def read(answer: str, plan: Plan, may_skip: set[int], rewrite: bool = False) -> 
     title, lines = _lines(answer, plan, may_skip)
     names = {fold(plan.words[i]) for i in plan.names}
     title = title_fits(title, plan) if title else ""
+    if plan.own is not None and plan.punctuated:
+        lines = _whole_sentences(plan, lines)
     blocks: list[Block] = []
     marks = []  # The person's own mark between a line and the list after it.
     for number, line in enumerate(lines):
-        text = _written(plan, line, names, rewrite)
         before_list = number + 1 < len(lines) and lines[number + 1].item
+        if plan.own is None:
+            text = _written(plan, line, names, rewrite)
+        else:
+            text = _with_own_marks(plan, line, before_list=before_list and not line.item)
         if line.item and blocks and (blocks[-1].kind == LIST or blocks[-1].lead):
             if blocks[-1].kind != LIST:
                 marks.append(plan.marks.get(line.first, ":"))
                 blocks.append(Block(LIST))
             blocks[-1].lines.append(text)
-        elif before_list and text.endswith(":"):
+        elif before_list and (text.endswith(":") or plan.own is not None and not line.item):
             blocks.append(Block(TEXT, [text], lead=True))
         elif blocks and blocks[-1].kind == TEXT and not line.gap and not blocks[-1].lead:
             blocks[-1].lines.append(text)
@@ -216,13 +260,17 @@ def to_line(answer: str, plan: Plan) -> str:
     """Return the dictated words with the marks of the answer. Lines the person asked for stay. Raises `Mismatch`."""
     _, lines = _lines(answer, plan, set())
     names = {fold(plan.words[i]) for i in plan.names}
-    texts = [_written(plan, line, names, drop_and=False, capitals=True) for line in lines]
-    texts[-1] = _ended(texts[-1])
+    if plan.own is None:
+        texts = [_written(plan, line, names, drop_and=False, capitals=True) for line in lines]
+    else:
+        texts = [_with_own_marks(plan, line, capitals=True) for line in lines]
+    texts[-1] = _ending(plan)(texts[-1])
     return "\n".join(texts)
 
 
 def _tidy(blocks: list[Block], title: str, plan: Plan, marks: list[str]) -> list[Block]:
     result: list[Block] = []
+    ended = _ending(plan)
     for block in blocks:
         if block.kind == LIST:
             mark = marks.pop(0)
@@ -233,11 +281,18 @@ def _tidy(blocks: list[Block], title: str, plan: Plan, marks: list[str]) -> list
                 ends = mark in ".!?…"
                 if not ends and first not in map(shown, plan.words) and first[1:] == first[1:].lower():
                     line = line[:1].lower() + line[1:]
-                block = Block(TEXT, [f"{lead.lines[0].rstrip(':')}{mark} {_ended(line)}"])
+                before = lead.lines[0].rstrip(":")
+                block = Block(TEXT, [f"{before}{'' if before[-1] in '?!…' else mark} {ended(line)}"])
+            elif (
+                plan.own is not None
+                and block.lines[-1][-1] == "."
+                and not any(line[-1] in ".!?…" for line in block.lines[:-1])
+            ):
+                block.lines[-1] = block.lines[-1][:-1]  # It ended the sentence that is a list now.
             elif any(line[-1] in ".!?…" for line in block.lines):
-                block.lines = [_ended(line) for line in block.lines]
+                block.lines = [ended(line) for line in block.lines]
         elif not block.lead:
-            block.lines[-1] = _ended(block.lines[-1])
+            block.lines[-1] = ended(block.lines[-1])
         result.append(block)
     if title:
         head = result[0]
@@ -258,6 +313,18 @@ def _alike(a: list[str], b: list[str]) -> bool:
 
 def _ended(text: str) -> str:
     return text if text[-1] in ".!?…" else text.rstrip(",;: ") + "."
+
+
+def _ending(plan: Plan):
+    """Return what puts a full stop at the end. After a mark, a number or an address of a person nothing comes."""
+    if plan.own is None:
+        return _ended
+    return lambda text: text + "." if _PLAIN_WORD.fullmatch(text.split()[-1]) else text
+
+
+def structured(blocks: list[Block]) -> bool:
+    """Whether there is more than one paragraph: that is an ordinary text."""
+    return len(blocks) > 1 or len(blocks) == 1 and len(blocks[0].lines) > 1
 
 
 def to_plain(blocks: list[Block]) -> str:
@@ -288,6 +355,25 @@ def to_html(blocks: list[Block]) -> str:
 def convert(blocks: list[Block], change) -> list[Block]:
     """Return the same text after `change` was applied to every line, for example another alphabet."""
     return [Block(b.kind, [change(line) for line in b.lines], b.lead) for b in blocks]
+
+
+def corrected(blocks: list[Block], text: str) -> list[Block]:
+    """Return the blocks with the words of `text`: their plain text after a person has corrected it.
+
+    With more or fewer lines nobody knows which of them is what: then there are no blocks.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != sum(len(block.lines) for block in blocks):
+        return []
+    rest, result = iter(lines), []
+    for block in blocks:
+        own = [next(rest) for _ in block.lines]
+        if block.kind == LIST:
+            own = [line.removeprefix("-").strip() for line in own]
+        if not all(own):
+            return []
+        result.append(Block(block.kind, own, block.lead))
+    return result
 
 
 def pack(blocks: list[Block]) -> list:

@@ -289,8 +289,19 @@ def _sentences(paragraph: str, most: int) -> list[str]:
     return pieces
 
 
-def write(writer: Writer, text: str, lang: str, style: str, stop: threading.Event | None = None) -> Outcome:
-    """Format a text. Raises `Failure`, also when an answer is not the dictated text."""
+def write(
+    writer: Writer,
+    text: str,
+    lang: str,
+    style: str,
+    stop: threading.Event | None = None,
+    title: bool = True,
+    written: bool = False,
+) -> Outcome:
+    """Format a text. Raises `Failure`, also when an answer is not the dictated text.
+
+    `title` says whether the text may get one, `written` that a person wrote it: then its marks are right.
+    """
     started = time.monotonic()
     until = started + time_limit(len(text.split()))
     outcome = Outcome([], writer.device, load_seconds=writer.load_seconds)
@@ -304,10 +315,10 @@ def write(writer: Writer, text: str, lang: str, style: str, stop: threading.Even
         return answer["text"]
 
     try:
-        text = _punctuated(text, lang, ask)
+        text = _punctuated(text, lang, ask, written)
         for number, piece in enumerate(split(text)):
-            part = plan.make(piece, lang)
-            part.titled = part.titled and not number
+            part = plan.make(piece, lang, written)
+            part.titled = part.titled and title and not number
             answer = ask(piece, part, style)
             spare = set(part.spare()) if style == prompts.REWRITE else set()
             outcome.blocks += markup.read(answer, part, spare, style == prompts.REWRITE)
@@ -317,11 +328,11 @@ def write(writer: Writer, text: str, lang: str, style: str, stop: threading.Even
     return outcome
 
 
-def _punctuated(text: str, lang: str, ask) -> str:
+def _punctuated(text: str, lang: str, ask, written: bool = False) -> str:
     """Put marks into the parts of a text that have none, so that the next step sees sentences."""
     done = []
     for piece in split(text):
-        part = plan.make(piece, lang)
+        part = plan.make(piece, lang, written)
         if not part.punctuated:
             piece = markup.to_line(ask(piece, part, prompts.MARKS), part)
         done.append(piece)

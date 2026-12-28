@@ -15,7 +15,7 @@ INSERT = {
     "colon": (":", "Двоеточие"),
     "dash": (" —", "Тире"),
 }
-STANDALONE = {"undo": "Отменить ввод", "copy": "Копировать"}
+STANDALONE = {"undo": "Отменить ввод", "copy": "Копировать", "format": "Отформатировать выделенный текст"}
 ACTIONS = {**{key: title for key, (_, title) in INSERT.items()}, **STANDALONE}
 
 DEFAULT_COMMANDS = [
@@ -23,16 +23,31 @@ DEFAULT_COMMANDS = [
     for lang, rows in {
         "uz": [("yangi qator", "newline"), ("yangi xatboshi", "paragraph"), ("nuqta", "period"), ("vergul", "comma"),
                ("so'roq belgisi", "question"), ("undov belgisi", "exclamation"), ("ikki nuqta", "colon"),
-               ("o'chir", "undo"), ("nusxa ol", "copy")],
+               ("o'chir", "undo"), ("nusxa ol", "copy"), ("formatla", "format")],
         "ru": [("новая строка", "newline"), ("новый абзац", "paragraph"), ("точка", "period"), ("запятая", "comma"),
                ("вопросительный знак", "question"), ("восклицательный знак", "exclamation"), ("двоеточие", "colon"),
-               ("удали", "undo"), ("отмени последнее", "undo"), ("скопируй", "copy")],
+               ("удали", "undo"), ("отмени последнее", "undo"), ("скопируй", "copy"),
+               ("отформатируй", "format")],
         "kk": [("жаңа жол", "newline"), ("жаңа абзац", "paragraph"), ("нүкте", "period"), ("үтір", "comma"),
                ("сұрақ белгісі", "question"), ("леп белгісі", "exclamation"), ("қос нүкте", "colon"),
-               ("өшір", "undo"), ("көшіру", "copy")],
+               ("өшір", "undo"), ("көшіру", "copy"), ("пішімде", "format"), ("форматта", "format")],
     }.items()
     for phrase, action in rows
 ]  # fmt: skip
+
+COMMANDS_VERSION = 1  # Of the list above. Settings of an older one get its new commands once, see `with_new`.
+_NEW = {"format": 1}  # The version in which an action has come.
+
+
+def with_new(commands: list[dict], version: int, taken: list[str], most: int) -> list[dict]:
+    """Return the list of a person together with the commands that have come after `version`.
+
+    `taken` are phrases that mean something else already, and `most` is how long the list may be.
+    """
+    used = {re.sub(r"\W+", " ", phrase).strip().lower() for phrase in (*taken, *(c["phrase"] for c in commands))}
+    new = [c for c in DEFAULT_COMMANDS if _NEW.get(c["action"], 0) > version and c["phrase"] not in used]
+    return [*commands, *new][: max(most, len(commands))]
+
 
 # Ordinary expressions that contain a command word.
 _NOT_BEFORE = {"точка": "зрения|отсч[её]та|опоры|кипения|невозврата", "nuqta": "nazar"}

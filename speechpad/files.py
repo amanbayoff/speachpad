@@ -8,6 +8,8 @@ from PySide6.QtCore import QObject, Signal
 
 from speechpad import export
 from speechpad.i18n import tr
+from speechpad.smart.batch import DONE as FORMATTED
+from speechpad.smart.batch import MANY, Job
 from speechpad.text.pipeline import transcript
 
 log = logging.getLogger(__name__)
@@ -28,6 +30,13 @@ class Item:
     parts: list[str] = field(default_factory=list)  # What arrived so far, as the model wrote it.
     lines: list[Line] = field(default_factory=list)  # The finished text: words with their times.
     settings: dict = field(default_factory=dict)
+    blocks: list = field(default_factory=list)  # The same text with paragraphs, titles and lists.
+    job: Job | None = None  # The formatting that goes on or has ended.
+
+    @property
+    def formatting(self) -> bool:
+        """Whether the text is being formatted."""
+        return self.job is not None and self.job.open
 
     @property
     def text(self) -> str:
@@ -81,6 +90,7 @@ class FileQueue(QObject):
         engine.file_done.connect(self._on_done)
         engine.failed.connect(self._on_failed)
         engine.cancelled.connect(self._on_cancelled)
+        app.batch.changed.connect(self._on_formatted)
 
     @property
     def current(self) -> Item | None:
@@ -138,7 +148,31 @@ class FileQueue(QObject):
     def remove(self, item: Item) -> None:
         """Take a file off the list; the file itself stays on the disk."""
         if item.state != WORKING and item in self.items:
+            self._app.batch.stop(item.job)
             self.items.remove(item)
+            self.changed.emit()
+
+    def format(self, item: Item) -> None:
+        """Put a finished text in order, or stop that."""
+        if item.formatting:
+            self._app.batch.stop(item.job)
+        elif item.state == DONE:
+            # The lines are pieces of the sound and not of the text.
+            item.job = self._app.format_later(" ".join(item.text.split()), MANY)
+            self.changed.emit()
+
+    def edit(self, item: Item, lines: list[Line]) -> None:
+        """Take a text that was corrected by hand. What was made from the old one is not right any more."""
+        old, item.lines = item.text, lines
+        if item.text != old and (item.blocks or item.job):
+            self._app.batch.stop(item.job)
+            item.blocks, item.job = [], None
+            self.changed.emit()
+
+    def _on_formatted(self, job: Job) -> None:
+        if item := next((i for i in self.items if i.job is job), None):
+            if job.state == FORMATTED:
+                item.blocks = job.blocks
             self.changed.emit()
 
     def _on_progress(self, job: int, position: float, total: float, text: str) -> None:
@@ -180,7 +214,7 @@ class FileQueue(QObject):
         self.changed.emit()
 
 
-def save_all(items: list[Item], folder: Path, kind: str) -> int:
+def save_all(items: list[Item], folder: Path, kind: str, formatted: bool = False) -> int:
     """Save every finished text into a folder without replacing a file. Raises `OSError`."""
     count = 0
     for item in items:
@@ -190,6 +224,6 @@ def save_all(items: list[Item], folder: Path, kind: str) -> int:
         target, number = folder / f"{item.path.stem}.{suffix}", 2
         while target.exists():
             target, number = folder / f"{item.path.stem} ({number}).{suffix}", number + 1
-        export.save(str(target), kind, item.lines, item.path.name)
+        export.save(str(target), kind, item.lines, item.path.name, item.blocks if formatted else [])
         count += 1
     return count
