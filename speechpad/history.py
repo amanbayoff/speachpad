@@ -1,11 +1,13 @@
 """History of dictations and word statistics in SQLite."""
 
+import json
 import logging
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from speechpad.paths import data_dir
+from speechpad.smart import markup
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +41,10 @@ class History:
             "CREATE TABLE IF NOT EXISTS history"
             "(id INTEGER PRIMARY KEY, at TEXT NOT NULL, lang TEXT NOT NULL, text TEXT NOT NULL, audio TEXT, low TEXT)"
         )
+        known = {row["name"] for row in self._db.execute("PRAGMA table_info(history)")}
+        for column in ("plain", "blocks"):  # Since 1.5.5: a formatted text also as it was dictated. Older versions
+            if column not in known:  # name their columns, so they can still use the file.
+                self._db.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
         self._db.execute("CREATE INDEX IF NOT EXISTS history_at ON history(at)")
         self._db.execute("CREATE TABLE IF NOT EXISTS stats(day TEXT PRIMARY KEY, words INTEGER NOT NULL)")
 
@@ -99,8 +105,16 @@ class History:
     def change(self, row_id: int, text: str, lang: str | None = None) -> None:
         """Replace the text of a row, for example after it was recognised again."""
         self._db.execute(
-            "UPDATE history SET text = ?, low = ?, lang = COALESCE(?, lang) WHERE id = ?",
+            "UPDATE history SET text = ?, low = ?, lang = COALESCE(?, lang), plain = NULL, blocks = NULL WHERE id = ?",
             (text, text.lower(), lang, row_id),
+        )
+
+    def set_formatted(self, row_id: int, blocks: list, plain: str) -> None:
+        """Replace the text of a row by a formatted one and remember what was dictated."""
+        text = markup.to_plain(blocks)
+        self._db.execute(
+            "UPDATE history SET text = ?, low = ?, plain = ?, blocks = ? WHERE id = ?",
+            (text, text.lower(), plain, json.dumps(markup.pack(blocks), ensure_ascii=False), row_id),
         )
 
     def get(self, row_id: int) -> sqlite3.Row | None:
@@ -159,3 +173,14 @@ class History:
     def close(self) -> None:
         """Close the database."""
         self._db.close()
+
+
+def blocks_of(row: sqlite3.Row) -> list:
+    """Return the formatted text of a row; an empty list when it is an ordinary one."""
+    if not row["blocks"]:
+        return []
+    try:
+        return markup.unpack(json.loads(row["blocks"]))
+    except (ValueError, RecursionError):
+        log.warning("The formatting of a row is damaged")
+        return []

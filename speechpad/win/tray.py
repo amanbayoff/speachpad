@@ -23,6 +23,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from speechpad.updater import clean_environment
+from speechpad.win.hotkey import SLOTS
 
 log = logging.getLogger(__name__)
 NAME = "speechpad-tray.exe"
@@ -125,7 +126,7 @@ class Handoff:
             slot, window, held, state = (data[key] for key in ("slot", "window", "held", "state"))
         except (ValueError, KeyError, TypeError, RecursionError) as error:
             raise ValueError("Bad header") from error
-        if slot not in ("hotkey", "hotkey2", "hotkey_paste") or state not in ("recording", "failed", "paste"):
+        if slot not in SLOTS or state not in ("recording", "failed", "paste"):
             raise ValueError("Bad header")
         if type(window) is not int or abs(window) >= 2**63 or type(held) is not bool:
             raise ValueError("Bad header")

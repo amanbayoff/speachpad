@@ -126,6 +126,7 @@ def test_every_hotkey_has_its_own_signal(qt):  # noqa: F811
     hotkey.pressed.connect(lambda: seen.append("hotkey"))
     hotkey.second.connect(lambda: seen.append("hotkey2"))
     hotkey.paste.connect(lambda: seen.append("hotkey_paste"))
+    hotkey.smart.connect(lambda: seen.append("smart_hotkey"))
     hotkey.escape.connect(lambda: seen.append("escape"))
     for number in (*SLOTS.values(), 2, 3, 77):
         hotkey._arrived(number)

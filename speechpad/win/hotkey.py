@@ -12,7 +12,7 @@ MOD = {"Alt": 1, "Ctrl": 2, "Shift": 4, "Win": 8}
 _NOREPEAT = 0x4000
 _VK_ESCAPE = 0x1B
 _ESCAPE, _ESCAPE_HELD = 2, 3  # Ids for RegisterHotKey.
-SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5}  # The setting of each hotkey and its id.
+SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5, "smart_hotkey": 6}  # The setting of each hotkey and its id.
 
 _NAMES = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x14: "CapsLock", 0x20: "Space", 0x21: "PageUp",
@@ -73,6 +73,7 @@ class Hotkey(QObject):
     pressed = Signal()
     second = Signal()
     paste = Signal()
+    smart = Signal()
     escape = Signal()
 
     def __init__(self):
@@ -85,7 +86,12 @@ class Hotkey(QObject):
             QCoreApplication.instance().installNativeEventFilter(self._filter)
 
     def _arrived(self, number: int) -> None:
-        signals = {"hotkey": self.pressed, "hotkey2": self.second, "hotkey_paste": self.paste}
+        signals = {
+            "hotkey": self.pressed,
+            "hotkey2": self.second,
+            "hotkey_paste": self.paste,
+            "smart_hotkey": self.smart,
+        }
         for slot, known in SLOTS.items():
             if number == known:
                 self._last = self._registered.get(slot, (0, 0))

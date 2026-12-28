@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from speechpad import export
+from speechpad.history import blocks_of
 from speechpad.i18n import tr
 from speechpad.languages import LANGUAGES
 from speechpad.text import translit
@@ -33,6 +34,7 @@ STATUS = {
     "ready": ("Готов к записи", "green"),
     "recording": ("Запись", "red"),
     "working": ("Распознавание", "accent"),
+    "formatting": ("Форматирование", "accent"),
     "correcting": ("Исправление текста", "accent"),
     "loading": ("Загрузка модели", "amber"),
     "missing": ("Модель не загружена на компьютер", "red"),
@@ -123,6 +125,9 @@ class HomePage(Page):
         if app.recording:
             escape = tr(". Esc — отменить") if app.settings["escape_cancels"] else ""
             hint = tr("Говорите. Нажмите ещё раз, чтобы остановить") + escape
+        elif state == "formatting":
+            escape = tr(". Esc — вставить без форматирования") if app.settings["escape_cancels"] else ""
+            hint = tr("Текст готовится к вставке") + escape
         elif state == "missing":
             hint = tr("Сначала загрузите модель распознавания")
         elif hold:
@@ -290,7 +295,21 @@ class HistoryPage(Page):
         play = button(tr("Аудио"), lambda: self._play(path))
         play.setIcon(theme.icon("play", filled=True, size=14))
         play.setEnabled(path is not None)
-        copy = button(tr("Копировать"), lambda: QGuiApplication.clipboard().setText(entry["text"]))
+        blocks = blocks_of(entry)
+        shown = {"plain": False}
+
+        def switch() -> None:
+            shown["plain"] = not shown["plain"]
+            text.setText(entry["plain"] if shown["plain"] else entry["text"])
+            other.setText(tr("С форматированием") if shown["plain"] else tr("Как сказано"))
+
+        def take() -> None:
+            self.app.copy(entry["plain"], []) if shown["plain"] else self.app.copy(entry["text"], blocks)
+
+        copy = button(tr("Копировать"), take)
+        other = button(tr("Как сказано"), switch)
+        other.setToolTip(tr("Показать обычный текст до форматирования. Кнопка «Копировать» возьмёт то, что показано"))
+        other.setVisible(bool(blocks))
         word = button(tr("В словарь…"), lambda: teach(self.app, self, entry["id"], text.selectedText()))
         word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
         word.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
@@ -302,7 +321,7 @@ class HistoryPage(Page):
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, word, again, None, delete))
+        card.add(row(play, copy, other, word, again, None, delete))
         return card
 
     def _choose_language(self, place: QPushButton, row_id: int) -> None:

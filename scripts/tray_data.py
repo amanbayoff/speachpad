@@ -19,7 +19,7 @@ TEXTS = {
     "old_processor": "Процессор этого компьютера слишком старый: программе нужны инструкции SSE4.2",
 }
 SETTINGS = (
-    "ui_language", "hotkey", "hotkey2", "hotkey_paste", "hotkey_mode", "escape_cancels", "sound", "microphone", "load",
+    "ui_language", "hotkey", "hotkey2", "hotkey_paste", "smart_hotkey", "hotkey_mode", "escape_cancels", "sound", "microphone", "load",
     "wake_enabled", "wizard_done",
 )  # fmt: skip
 

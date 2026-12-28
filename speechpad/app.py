@@ -15,16 +15,19 @@ from PySide6.QtGui import QGuiApplication
 from speechpad import VERSION, ai, audio, i18n, packs, updater
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
+from speechpad.engine.gpu import REQUIRED_VRAM
 from speechpad.engine.wake import Listener
 from speechpad.files import FileQueue
-from speechpad.history import History
+from speechpad.history import History, blocks_of
 from speechpad.i18n import tr
-from speechpad.languages import LANGUAGES
+from speechpad.languages import LANGUAGES, guess_language
 from speechpad.paths import data_dir, models_folder
 from speechpad.player import Player
 from speechpad.preview import Preview
+from speechpad.smart import markup, service
+from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
-from speechpad.text.pipeline import finish, plain, spelling
+from speechpad.text.pipeline import finish, plain, spelling, uzbek
 from speechpad.win import autostart, desktop, secret, tray, volume
 from speechpad.win.hotkey import SLOTS, Hotkey, parse
 
@@ -43,6 +46,7 @@ class _Job:
     audio: object = None
     settings: dict = field(default_factory=dict)  # The common settings with those of the program or the hotkey.
     done: object = None  # A test recording gives its text and a note to this function and to nobody else.
+    smart: bool = False  # The text is formatted before it is inserted.
     commands_only: bool = False  # After the wake phrase nothing but a voice command is carried out.
 
 
@@ -50,6 +54,18 @@ class _Job:
 class _Typed:
     window: int
     text: str
+    formatted: bool = False
+
+
+@dataclass
+class _Pending:
+    """A text that is being formatted, or that waits because an earlier one is."""
+
+    job: _Job
+    result: object
+    row: int = 0  # Its place in the history: the plain text is saved before anything can go wrong.
+    ready: bool = False
+    blocks: list = field(default_factory=list)
 
 
 @dataclass
@@ -57,6 +73,8 @@ class Last:
     """The newest result for the home page."""
 
     text: str = ""
+    blocks: list = field(default_factory=list)  # The same text with its formatting.
+    plain: str = ""  # What was dictated, when the text is a formatted one.
     at: datetime | None = None
     row: int = 0
     lang: str = ""
@@ -73,6 +91,7 @@ class App(QObject):
     settings_changed = Signal()
     notice = Signal(str, str)
     model_needed = Signal()
+    smart_model_needed = Signal()  # Somebody wants the formatting, but its model is not there.
     window_wanted = Signal()  # The wake phrase asks for the window.
     rest_wanted = Signal()  # Nobody has used the program for some time.
 
@@ -95,8 +114,10 @@ class App(QObject):
         self.player = Player()
         self.files = FileQueue(self)
         self.assistant = ai.Assistant()
+        self.formatter = service.Formatter()
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
         self._closed = False
+        self._gpu_told = False  # That the video card is not used for formatting any more.
         self._woken = False  # The running recording was started by the wake phrase.
         self.last = Last()
         self.cpu_only_reason = ""
@@ -106,6 +127,7 @@ class App(QObject):
         self._preview_job = 0
         self._held = False  # The recording lasts as long as the hotkey is held.
         self._again: dict[int, tuple[int, str]] = {}
+        self._pending: dict[int, _Pending] = {}  # In the order in which they were dictated.
         self._corrections: dict[int, tuple] = {}  # Texts that wait for the answer of the assistant.
 
         self.engine.state_changed.connect(self._on_engine_state)
@@ -118,8 +140,11 @@ class App(QObject):
         self.hotkey.pressed.connect(self._on_hotkey)
         self.hotkey.second.connect(lambda: self._on_hotkey(second=True))
         self.hotkey.paste.connect(self.paste_last)
+        self.hotkey.smart.connect(self._on_smart_hotkey)
         self.assistant.done.connect(self._on_corrected)
-        self.hotkey.escape.connect(self.cancel_recording)
+        self.formatter.done.connect(self._on_formatted)
+        self.formatter.state_changed.connect(self._on_formatter_state)
+        self.hotkey.escape.connect(self.escape)
         self.installer.finished.connect(self._on_pack)
         self.wake.detected.connect(self._on_wake)
         self.wake.silence.connect(self._on_wake_silence)
@@ -147,11 +172,13 @@ class App(QObject):
 
     @property
     def status(self) -> str:
-        """`recording`, `working`, `correcting`, `loading`, `missing` or `ready`."""
+        """`recording`, `working`, `formatting`, `correcting`, `loading`, `missing` or `ready`."""
         if self.recording:
             return "recording"
         if self._jobs:
             return "loading" if self.engine.state == LOADING else "working"
+        if self.formatting:
+            return "formatting"
         if self._corrections:
             return "correcting"
         if self.engine.state == LOADING:
@@ -162,13 +189,20 @@ class App(QObject):
         """The big button: start or stop."""
         self.stop_recording() if self.recording else self.start_recording()
 
-    def _on_hotkey(self, second: bool = False) -> None:
+    def _on_hotkey(self, second: bool = False, smart: bool = False) -> None:
         if self.settings["hotkey_mode"] == "hold" and not self.recording:
-            self._held = self.start_recording(second=second)
-        elif second and not self.recording:
-            self.start_recording(second=True)
+            self._held = self.start_recording(second=second, smart=smart)
+        elif (second or smart) and not self.recording:
+            self.start_recording(second=second, smart=smart)
         else:
             self.toggle()
+
+    def _on_smart_hotkey(self) -> None:
+        self._on_hotkey(smart=True)
+
+    def escape(self) -> None:
+        """Forget the recording, or insert a text without waiting for its formatting."""
+        self.cancel_recording() if self.recording else self.cancel_formatting()
 
     def profile(self, window: int) -> dict | None:
         """Return the profile of the program that owns a window."""
@@ -195,11 +229,11 @@ class App(QObject):
                 result["uz_alphabet"] = alphabet
         return result
 
-    def start_recording(self, done=None, second: bool = False, handoff=None) -> bool:
+    def start_recording(self, done=None, second: bool = False, handoff=None, smart: bool = False) -> bool:
         """Turn the microphone on. The model loads at the same time if it is not in memory.
 
         A test recording (with `done`) also works without a model: then it checks only the microphone.
-        `handoff` is a recording that the background program has started already.
+        `handoff` is a recording that the background program has started already. `smart` is the wish to format this one.
         """
         if self.recording:
             return False
@@ -212,7 +246,12 @@ class App(QObject):
         window = handoff.window if handoff else desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
-        self._target = _Job(window=window, done=done, settings=chosen)
+        smart = (smart or self.settings["smart_always"]) and not done
+        if smart and not service.ready():
+            smart = False
+            self.notice.emit(tr("Модель форматирования не загружена, будет вставлен обычный текст"), "warning")
+            self.smart_model_needed.emit()
+        self._target = _Job(window=window, done=done, settings=chosen, smart=smart)
         try:
             if handoff:
                 self.recorder.adopt(handoff)
@@ -226,6 +265,8 @@ class App(QObject):
         self._unload_timer.stop()
         if ready:
             self._prepare_engine()
+        if smart and self.engine.state == READY and not service.memory_is_short():
+            self._warm_formatter()
         if self.settings["escape_cancels"]:
             self.hotkey.watch_escape()
         if self.settings["sound"] and not handoff:
@@ -243,11 +284,11 @@ class App(QObject):
 
     def take_over(self, handoff) -> None:
         """Go on with what the background program has begun when a hotkey was pressed."""
-        second = handoff.slot == "hotkey2"
+        second, smart = handoff.slot == "hotkey2", handoff.slot == "smart_hotkey"
         self.hotkey.pressed_before(self.settings[handoff.slot])
         log.info("Taken over from the background program: %s", handoff.state)
         if handoff.state == "recording" and not self.recording and self.engine.model_ready:
-            self.start_recording(second=second, handoff=handoff)
+            self.start_recording(second=second, handoff=handoff, smart=smart)
             self._held = handoff.held
             if handoff.end == "cancel":
                 self.cancel_recording()
@@ -260,7 +301,7 @@ class App(QObject):
             self.paste_last()
         elif not self.recording and handoff.end != "cancel":
             # Without a model this shows what is missing. Else the microphone did not open there: here it says why.
-            self._held = self.start_recording(second=second) and handoff.held
+            self._held = self.start_recording(second=second, smart=smart) and handoff.held
 
     def stop_recording(self) -> None:
         """Turn the microphone off and recognise what was said."""
@@ -308,6 +349,7 @@ class App(QObject):
         self._preview_timer.stop()
         self._preview_job = 0  # An answer that is still on its way is too late.
         self.hotkey.release_escape()
+        self._watch_escape()
         samples = self.recorder.stop()
         self.ducker.restore()
         if self.settings["sound"]:
@@ -468,11 +510,13 @@ class App(QObject):
             self.undo()
         elif result.action == "copy":
             self.copy_last()
+        elif result.text and job.smart and not result.saved:
+            self._format(number, job, result)
         elif result.text and self.settings["ai_enabled"] and self.settings["ai_model"] and not result.saved:
             self._corrections[number] = (job, result)
             self.assistant.ask(number, result.text, self.settings, secret.load())
         elif result.text:
-            self._deliver(job, result)
+            self._deliver_in_turn(number, job, result)
         elif result.saved:
             self.notice.emit(tr("Фрагмент пуст: в буфере обмена нет текста"), "info")
         else:
@@ -485,27 +529,159 @@ class App(QObject):
             return
         job, result = waiting
         result.text = text
-        self._deliver(job, result)
+        self._deliver_in_turn(number, job, result)
         if problem:
             self.notice.emit(tr("ИИ не исправил текст: {problem}. Вставлен обычный текст.", problem=problem), "warning")
         self.status_changed.emit()
 
-    def _deliver(self, job: _Job, result) -> None:
-        """Type a finished text and remember it."""
-        self.last.text, self.last.at, self.last.lang = result.text, datetime.now(), result.lang
-        self._type(result.text, job.window)
-        self.last.row = 0
+    # Offline formatting ------------------------------------------------------------------------
+
+    @property
+    def formatting(self) -> bool:
+        """Whether a text is being formatted."""
+        return any(not p.ready for p in self._pending.values())
+
+    def _reserved_vram(self) -> int:
+        """Video memory for speech recognition when it is not loaded yet but will want the card."""
+        wanted = self.settings["device"] != "cpu" and packs.installed(packs.GPU)
+        return REQUIRED_VRAM if wanted and self.engine.device != "gpu" else 0
+
+    def _smart_device(self) -> str:
+        game = self.settings["free_gpu_fullscreen"] and desktop.fullscreen()
+        return "cpu" if game else self.settings["smart_device"]
+
+    def _warm_formatter(self) -> None:
+        chosen = self._target.settings
+        # Which language will be spoken is not known: the model reads the instruction of the most likely one.
+        lang = self.last.lang if chosen["auto_language"] and self.last.lang else chosen["language"]
+        self.formatter.warm(lang, self.settings["smart_style"], self._smart_device(), self._reserved_vram())
+
+    def _format(self, number: int, job: _Job, result) -> None:
+        if len(result.source.split()) < MIN_WORDS:  # One or two sentences have nothing to put in order.
+            self._deliver_in_turn(number, job, result)
+            return
+        pending = self._pending[number] = _Pending(job, result)
+        pending.row = self._remember(job, result)
+        if not self.formatter.loaded and service.memory_is_short() and not self.engine.busy:
+            log.info("Speech recognition leaves the memory for the formatting")
+            self.engine.unload()
+        self._watch_escape()
+        self.formatter.ask(
+            number,
+            result.source,
+            result.lang,
+            self.settings["smart_style"],
+            self._smart_device(),
+            self._reserved_vram(),
+        )
+
+    def _on_formatted(self, number: int, outcome, why: str) -> None:
+        pending = self._pending.get(number)
+        self._restart_unload_timer()
+        if pending is None or pending.ready:  # Cancelled, or a trial of the settings page.
+            return
+        pending.ready = True
+        if outcome:
+            blocks, alphabet = outcome.blocks, pending.job.settings["uz_alphabet"]
+            if pending.result.lang == "uz" and alphabet != "old":
+                blocks = markup.convert(blocks, lambda line: uzbek(line, alphabet))
+            pending.blocks = blocks
+        self._flush()
+        if why and why != "cancelled":
+            self.notice.emit(tr("Вставлен обычный текст: {reason}", reason=service.explain(why)), "warning")
+        if self.formatter.gpu_problem and not self._gpu_told:
+            self._gpu_told = True
+            reason = service.explain(self.formatter.gpu_problem)
+            self.notice.emit(
+                tr(
+                    "Видеокарта не справилась с форматированием ({reason}). До перезапуска работает процессор.",
+                    reason=reason,
+                ),
+                "warning",
+            )
+
+    def try_formatting(self, number: int, text: str) -> None:
+        """Format a text for the settings page, which waits for the answer with this number."""
+        lang = guess_language(text, self.settings["languages"])
+        if not self.formatter.loaded and service.memory_is_short() and not self.engine.busy:
+            self.engine.unload()
+        self.formatter.ask(
+            number, text, lang, self.settings["smart_style"], self._smart_device(), self._reserved_vram()
+        )
+
+    def stop_formatting(self) -> None:
+        """End the process with the model: its files are going to be deleted."""
+        self.cancel_formatting()
+        self.formatter.unload(wait=True)
+
+    def cancel_formatting(self) -> None:
+        """Insert the plain texts at once."""
+        if not self.formatting:
+            return
+        self.formatter.cancel()
+        for pending in self._pending.values():
+            pending.ready = True
+        log.info("Formatting cancelled")
+        self._flush()
+        self.notice.emit(tr("Форматирование отменено, вставлен обычный текст"), "info")
+
+    def _deliver_in_turn(self, number: int, job: _Job, result) -> None:
+        """Type a text, but not before the texts that were dictated earlier."""
+        if self._pending:
+            self._pending[number] = _Pending(job, result, ready=True)
+        else:
+            self._deliver(job, result)
+
+    def _flush(self) -> None:
+        """Type the texts whose turn has come."""
+        while self._pending and (first := next(iter(self._pending.values()))).ready:
+            del self._pending[next(iter(self._pending))]
+            self._deliver(first.job, first.result, first.blocks, first.row)
+        if not self.formatting and not self.recording:
+            self.hotkey.release_escape()
+        self.status_changed.emit()
+
+    def _watch_escape(self) -> None:
+        """While a text is being formatted Esc inserts the plain one."""
+        if self.formatting and not self.recording and self.settings["escape_cancels"]:
+            self.hotkey.watch_escape()
+
+    def _on_formatter_state(self) -> None:
+        self._update_watch()
+        self._restart_unload_timer()
+        self.status_changed.emit()
+
+    def _remember(self, job: _Job, result) -> int:
+        """Save a text in the history. Returns its row, or 0."""
+        row = 0
         try:
             if self.settings["save_history"]:
-                self.last.row = self.history.add(result.text, result.lang, result.words, job.audio)
+                row = self.history.add(result.text, result.lang, result.words, job.audio)
             else:
                 self.history.count(result.words)
             if self._cleaned != date.today():
                 self._clean_history()
-        except (sqlite3.Error, OSError):  # A full disk. The text is typed already, that matters most.
+        except (sqlite3.Error, OSError):  # A full disk. The text itself matters most.
             log.exception("The history was not written")
             self.notice.emit(tr("История не сохранена. Проверьте свободное место на диске."), "warning")
-        self.result_ready.emit(result.text)
+        return row
+
+    def _deliver(self, job: _Job, result, blocks: list | None = None, row: int | None = None) -> None:
+        """Type a finished text and remember it. A `row` means that the plain text is in the history already."""
+        blocks = blocks or []
+        text = markup.to_plain(blocks) if blocks else result.text
+        self.last.text, self.last.at, self.last.lang = text, datetime.now(), result.lang
+        self.last.blocks, self.last.plain = blocks, result.text if blocks else ""
+        self._type(text, job.window, *([blocks] if blocks else []))
+        if row is None:
+            row = self._remember(job, result)
+        elif row and blocks:
+            try:
+                self.history.set_formatted(row, blocks, result.text)
+            except (sqlite3.Error, OSError):
+                log.exception("The formatted text was not written")
+        self.last.row = row
+        self.result_ready.emit(text)
         self.history_changed.emit()
 
     def _clean_history(self) -> None:
@@ -513,7 +689,7 @@ class App(QObject):
         self._cleaned = date.today()
         self.history.clean_up(self.settings["audio_days"], self.settings["text_days"])
 
-    def _type(self, text: str, window: int) -> bool:
+    def _type(self, text: str, window: int, blocks: list | None = None) -> bool:
         """Put the text where the cursor is now. Inside our own window the page shows it instead."""
         now = desktop.foreground()
         if desktop.is_ours(now) and window and desktop.activate(window):
@@ -524,12 +700,15 @@ class App(QObject):
         if text[0] in ".,!?:;\n" and typed and typed[-1].window == now and typed[-1].text.endswith(" "):
             desktop.erase(1)
             typed[-1].text = typed[-1].text[:-1]
-        if self.settings["add_space"] and not text.endswith("\n"):
-            text += " "  # The next phrase continues after a space.
         profile = self.profile(now)
         with_shift = profile is not None and profile["paste"] == "ctrl_shift_v"
-        if desktop.insert(text, with_shift, self.settings["restore_clipboard"]):
-            typed.append(_Typed(now, text))
+        # One paragraph is an ordinary text. A window that needs Ctrl+Shift+V, like a terminal, knows no formatting.
+        formatted = blocks is not None and (len(blocks) > 1 or len(blocks) == 1 and len(blocks[0].lines) > 1)
+        html = markup.to_html(blocks) if formatted and not with_shift else ""
+        if self.settings["add_space"] and not text.endswith("\n"):
+            text += "\n" if html else " "  # The next phrase continues after a space or in a new paragraph.
+        if desktop.insert(text, with_shift, self.settings["restore_clipboard"], **({"html": html} if html else {})):
+            typed.append(_Typed(now, text, bool(html)))
             del typed[:-20]
         else:
             self.notice.emit(tr("Windows не разрешила вставку. Текст можно скопировать в окне программы."), "error")
@@ -539,12 +718,12 @@ class App(QObject):
         """Put the last text where the cursor is once more. After a new start it comes from the history."""
         if self.recording:
             return
-        text = self.last.text
+        text, blocks = self.last.text, self.last.blocks
         if not text and (rows := self.history.search(limit=1)):
-            text = rows[0]["text"]
+            text, blocks = rows[0]["text"], blocks_of(rows[0])
         if not text:
             self.notice.emit(tr("Пока нет текста, который можно вставить ещё раз"), "info")
-        elif self._type(text, 0):
+        elif self._type(text, 0, *([blocks] if blocks else [])):
             self.status_changed.emit()
         else:
             self.notice.emit(tr("Поставьте курсор в другую программу и нажмите клавишу ещё раз"), "info")
@@ -561,6 +740,8 @@ class App(QObject):
         typed = self.last.typed.pop()
         if desktop.foreground() != typed.window and not desktop.activate(typed.window):
             self.notice.emit(tr("Окно, куда был вставлен текст, закрыто"), "info")
+        elif typed.formatted:
+            desktop.take_back()
         else:
             desktop.erase(len(typed.text))
         self.status_changed.emit()
@@ -568,7 +749,12 @@ class App(QObject):
     def copy_last(self) -> None:
         """Copy the last result."""
         if self.last.text:
-            QGuiApplication.clipboard().setText(self.last.text)
+            self.copy(self.last.text, self.last.blocks)
+
+    @staticmethod
+    def copy(text: str, blocks: list) -> None:
+        """Put a text into the clipboard, also with its formatting."""
+        QGuiApplication.clipboard().setMimeData(desktop.rich(text, markup.to_html(blocks) if blocks else ""))
 
     def _on_failed(self, number: int, message: str) -> None:
         job, again = self._jobs.pop(number, None), self._again.pop(number, None)
@@ -625,7 +811,7 @@ class App(QObject):
         if result.text:
             self.history.change(row_id, result.text, result.lang)
             if row_id == self.last.row:
-                self.last.text = result.text
+                self.last.text, self.last.blocks, self.last.plain = result.text, [], ""
             self.notice.emit(tr("Запись распознана заново"), "info")
         else:
             self.notice.emit(tr("Речь не распознана, прежний текст сохранён"), "info")
@@ -636,6 +822,7 @@ class App(QObject):
         self.player.stop()  # It holds the file open.
         left = self.history.clear()
         self.last.text, self.last.at, self.last.row = "", None, 0
+        self.last.blocks, self.last.plain = [], ""
         self.history_changed.emit()
         self.status_changed.emit()
         if left:
@@ -650,10 +837,17 @@ class App(QObject):
         heard, shown = spelling(seen, write, lang, self.settings["uz_alphabet"])
         rows = [r for r in self.settings["dictionary"] if r["heard"].lower() != heard.lower()]
         self.change(dictionary=[*rows, {"heard": heard, "write": write}])
-        text = apply_dictionary(row["text"] if row else self.last.text, [{"heard": seen, "write": shown}])
-        self.history.change(row_id, text)
+        blocks = blocks_of(row) if row else self.last.blocks
+        text, dictated = row["text"] if row else self.last.text, row["plain"] if row else self.last.plain
+        if blocks:
+            blocks = markup.convert(blocks, lambda line: apply_dictionary(line, [{"heard": seen, "write": shown}]))
+            text, dictated = markup.to_plain(blocks), apply_dictionary(dictated, [{"heard": seen, "write": shown}])
+            self.history.set_formatted(row_id, blocks, dictated)
+        else:
+            text = apply_dictionary(text, [{"heard": seen, "write": shown}])
+            self.history.change(row_id, text)
         if row_id == self.last.row:
-            self.last.text = text
+            self.last.text, self.last.blocks, self.last.plain = text, blocks, dictated or ""
         self.history_changed.emit()
         self.notice.emit(tr("Слово добавлено в словарь"), "info")
 
@@ -664,6 +858,13 @@ class App(QObject):
         self.engine.avoid_gpu = self.settings["free_gpu_fullscreen"] and desktop.fullscreen()
         if avoided and not self.engine.avoid_gpu and not self.engine.busy and self.engine.device == "cpu":
             self.engine.unload()  # The game is over: the next load may use the GPU again.
+        if (
+            self.formatter.loaded
+            and not self.formatter.busy
+            and self.engine.state != READY
+            and service.memory_is_short()
+        ):
+            self.formatter.unload()  # Both together do not fit: they take turns.
         self.engine.load()
 
     def load_model(self) -> None:
@@ -677,6 +878,7 @@ class App(QObject):
             self.notice.emit(tr("Сейчас идёт распознавание. Память освободится после него."), "info")
         else:
             self.engine.unload()
+            self.formatter.unload()
 
     def used(self) -> None:
         """Start the time anew after which the program may leave the icon to the background program."""
@@ -706,7 +908,7 @@ class App(QObject):
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        return self.recording or self.engine.busy or self.files.busy or bool(self._corrections)
+        return self.recording or self.engine.busy or self.files.busy or bool(self._corrections or self._pending)
 
     def _on_engine_state(self, state: str) -> None:
         if state == READY:
@@ -720,13 +922,19 @@ class App(QObject):
         self.status_changed.emit()
 
     def _update_watch(self) -> None:
-        gpu = self.engine.device == "gpu" and self.settings["free_gpu_fullscreen"]
-        wanted = self.engine.state != UNLOADED and (gpu or self.settings["ram_unload"])
+        gpu = self.settings["free_gpu_fullscreen"] and (self.engine.device == "gpu" or self._formats_on_gpu)
+        loaded = self.engine.state != UNLOADED or self.formatter.loaded
+        wanted = loaded and (gpu or self.settings["ram_unload"])
         self._watch_timer.start() if wanted else self._watch_timer.stop()
+
+    @property
+    def _formats_on_gpu(self) -> bool:
+        device = self.formatter.device
+        return device is not None and device.kind != "cpu"
 
     def _restart_unload_timer(self) -> None:
         minutes = self.settings["unload_minutes"]
-        if minutes and self.engine.state != UNLOADED:
+        if minutes and (self.engine.state != UNLOADED or self.formatter.loaded):
             self._unload_timer.start(round(minutes * _MINUTE))
         else:
             self._unload_timer.stop()
@@ -737,17 +945,23 @@ class App(QObject):
         else:
             log.info("Model unloaded: not used for %d minutes", self.settings["unload_minutes"])
             self.engine.unload()
+            self.formatter.unload()
             self.rest_wanted.emit()  # The same time has passed for the program itself.
 
     def _watch(self) -> None:
-        if self.in_use or self.engine.state != READY:
+        if self.in_use or (self.engine.state != READY and not self.formatter.loaded):
             return
-        if self.engine.device == "gpu" and self.settings["free_gpu_fullscreen"] and desktop.fullscreen():
+        on_gpu = self.engine.device == "gpu" or self._formats_on_gpu
+        if on_gpu and self.settings["free_gpu_fullscreen"] and desktop.fullscreen():
             log.info("Model unloaded: full-screen program")
-            self.engine.unload()
+            if self.engine.device == "gpu":
+                self.engine.unload()
+            if self._formats_on_gpu:
+                self.formatter.unload()
         elif self.settings["ram_unload"] and psutil.virtual_memory().percent >= self.settings["ram_percent"]:
             log.info("Model unloaded: memory is over %d%%", self.settings["ram_percent"])
             self.engine.unload()
+            self.formatter.unload()
 
     def _on_fallback(self, reason: str) -> None:
         self.cpu_only_reason = reason
@@ -759,6 +973,9 @@ class App(QObject):
     def _on_pack(self, key: str) -> None:
         if key == packs.WAKE.key:
             self.update_wake()
+            return
+        if key == packs.SMART.key:  # The person still has to turn it on.
+            self.settings_changed.emit()
             return
         if key in (packs.BASE.key, packs.LITE.key):  # Who downloads a model wants to use it.
             # Until the wizard is finished nobody has chosen the preview, and the light model is slow enough without it.
@@ -835,8 +1052,8 @@ class App(QObject):
     def import_settings(self, path: str) -> None:
         """Load settings from a file. Raises `ValueError`."""
         # A file from somebody else must not decide where the texts are sent.
-        # Nor may it turn on a microphone that always listens.
-        keep = {k: v for k, v in self.settings.items() if k.startswith(("ai_", "wake_"))}
+        # Nor may it turn on a microphone that always listens, or the formatting with its large model.
+        keep = {k: v for k, v in self.settings.items() if k.startswith(("ai_", "wake_", "smart_"))}
         keep["wizard_done"] = self.settings["wizard_done"]
         self.settings.import_from(path)
         self.settings.change(**keep)
@@ -877,6 +1094,7 @@ class App(QObject):
         """Swap the program files and start the new version. The caller quits on True."""
         folder, staging, update = self.updater.folder, self.updater.staging, self.updater.update
         self.engine.unload(wait=True)  # Its files are replaced.
+        self.formatter.unload(wait=True)
         try:
             updater.apply(folder, staging, update)
         except OSError:
@@ -902,6 +1120,7 @@ class App(QObject):
             return
         self._closed = True
         self._rest_timer.stop()
+        self.formatter.close()
         self.wake.stop()
         self.recorder.stop()
         self.ducker.restore()
@@ -910,6 +1129,9 @@ class App(QObject):
         self.installer.cancel()
         self.updater.cancel()
         self.hotkey.unregister()
+        for pending in self._pending.values():  # Those that are being formatted are in the history already.
+            if pending.ready and not pending.row:
+                self._remember(pending.job, pending.result)
         self.engine.unload(wait=True)
         self.history.close()
 

@@ -40,6 +40,7 @@ from speechpad.ui.settings_pages import (
     MicrophonePage,
     MicrophoneTest,
     ModelsPage,
+    SmartPage,
     StoragePage,
     WakePage,
     hotkey_field,
@@ -67,6 +68,7 @@ SETTINGS = [
     ("microphone", "Микрофон и звук", "mic", MicrophonePage),
     ("wake", "Слово пробуждения", "wave", WakePage),
     ("models", "Модели и память", "chip", ModelsPage),
+    ("smart", "Умное форматирование", "list", SmartPage),
     ("ai", "Исправление ИИ", "spark", AiPage),
     ("storage", "Хранение данных", "storage", StoragePage),
     ("look", "Вид и запуск", "look", LookPage),
@@ -468,7 +470,7 @@ class Floating(Overlay):
         column.addLayout(controls)
         self.dot, self.text, self.time = label("●"), label("", "cardTitle"), label("", "muted")
         self.stop = self._tool("floatStop", "stop", tr("Остановить запись"), app.stop_recording)
-        self.cancel = self._tool("floatCancel", "cancel", tr("Отменить запись"), app.cancel_recording)
+        self.cancel = self._tool("floatCancel", "cancel", tr("Отменить"), app.escape)
         for widget in (self.dot, self.text, self.time):
             controls.addWidget(widget)
         controls.addStretch(1)
@@ -511,13 +513,14 @@ class Floating(Overlay):
             "recording": (tr("Запись"), "red"),
             "working": (tr("Распознавание"), "accent"),
             "loading": (tr("Загрузка модели"), "amber"),
+            "formatting": (tr("Форматирование"), "accent"),
             "correcting": (tr("Исправление текста"), "accent"),
         }[state]
         paint(self.dot, f"color: {theme.colors[color]};")
         write(self.text, text)
         self._tick()
         self.stop.setVisible(state == "recording")
-        self.cancel.setVisible(state == "recording")
+        self.cancel.setVisible(state in ("recording", "formatting"))
         self._show_preview(self.app.preview)
         if not self.isVisible():
             if not self.moved:
@@ -628,6 +631,7 @@ class Interface:
         app.settings_changed.connect(self._settings)
         app.model_needed.connect(self._model_needed)
         app.window_wanted.connect(self._show_window)
+        app.smart_model_needed.connect(self._smart_model_needed)
         app.rest_wanted.connect(self._rest)
         app.successor.ready.connect(self._successor_ready)
         self.about_to_rest = lambda: None
@@ -702,6 +706,9 @@ class Interface:
             else tr("Сначала загрузите модель распознавания"),
             "warning",
         )
+
+    def _smart_model_needed(self) -> None:
+        self.window.open("smart")  # The window itself stays where it is: a recording is running.
 
     def _update_found(self, update) -> None:
         if self.window.isVisible():

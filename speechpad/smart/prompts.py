@@ -141,3 +141,15 @@ def _flat(answer: str) -> str:
     """Return an answer without lines, for the task that only puts punctuation marks."""
     lines = [line.removeprefix("- ") for line in answer.split("\n") if line and not line.startswith("# ")]
     return " ".join(lines).replace(":", ".")
+
+
+# Texts to try the formatting with. Made up, and without marks, so that everything has to be done.
+TRIAL = {
+    "uz": "ertaga uchta ish bor birinchi bankka borib hisobni yopish kerak ikkinchi soat 11 da Dilnoza bilan uchrashuv "
+    "uchinchi kechqurun hisobotni yuborish kerak agar ulgurmasam hisobotni juma kuni yuboraman lekin uchrashuvni "
+    "qoldirmayman",
+    "kk": "ертең үш жұмыс бар бірінші банкке барып шотты жабу керек екінші сағат 11 де Айгеріммен кездесу үшінші "
+    "кешке есепті жіберу керек егер үлгермесем есепті жұма күні жіберемін бірақ кездесуді қалдырмаймын",
+    "ru": "завтра три дела первое сходить в банк и закрыть счёт второе в 11 часов встреча с Ириной третье вечером "
+    "отправить отчёт если не успею отправлю отчёт в пятницу но встречу переносить не буду",
+}

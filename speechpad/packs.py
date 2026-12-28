@@ -209,7 +209,34 @@ WAKE = Pack(
     ),
     folder="wake",
 )
-PACKS = {p.key: p for p in (BASE, LITE, GPU, WAKE)}
+# The offline formatting: Qwen3.5-2B of Alibaba Cloud (Apache 2.0) and the engine built by .github/workflows/format.yml
+# from llama.cpp (MIT). Both work on the processor and on a video card.
+SMART = Pack(
+    "smart",
+    "1",
+    "Модель форматирования",
+    (
+        Item(
+            "Qwen3.5-2B-Q4_K_M.gguf",
+            1280835840,
+            "0" * 64,
+            (
+                f"{_GH}Qwen3.5-2B-Q4_K_M.gguf",
+                "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/"
+                "Qwen3.5-2B-Q4_K_M.gguf",
+            ),
+        ),
+        Item(
+            "speechpad-format-win-x64-1.zip",
+            1,
+            "0" * 64,
+            (f"{_GH}speechpad-format-win-x64-1.zip",),
+            ("speechpad-format.exe",),
+        ),
+    ),
+    folder="smart",
+)
+PACKS = {p.key: p for p in (BASE, LITE, GPU, WAKE, SMART)}
 
 
 def _unpacked_folder(pack: Pack) -> Path:
@@ -279,7 +306,7 @@ def remove(pack: Pack) -> None:
             continue
         for name in (item.name, item.name + ".part", item.name + ".mapped"):  # The last one: engine/mapped.py.
             (folder / name).unlink(missing_ok=True)
-    if pack is GPU or pack is WAKE:
+    if pack in (GPU, WAKE, SMART):
         shutil.rmtree(_unpacked_folder(pack), ignore_errors=True)
 
 

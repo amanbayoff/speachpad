@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSlider,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -24,6 +25,8 @@ from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir, models_folder
+from speechpad.smart import markup, prompts, service
+from speechpad.smart.engine import MIN_WORDS
 from speechpad.text import snippets
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm
@@ -396,6 +399,8 @@ class PackRow(QWidget):
     def _delete(self) -> None:
         if self.pack is packs.WAKE:
             self.app.wake.stop()  # It holds the files open.
+        elif self.pack is packs.SMART:
+            self.app.stop_formatting()
         elif self.app.recording or self.app.engine.busy:
             self.app.notice.emit(tr("Сейчас идёт распознавание"), "info")
             return
@@ -849,6 +854,163 @@ class WakePage(SettingsPage):
             box.select(key in self.app.settings["wake_actions"])
 
 
+class SmartPage(SettingsPage):
+    """The offline formatting of dictated texts."""
+
+    def __init__(self, app):
+        super().__init__(app, tr("Умное форматирование"))
+        hint = tr(
+            "Небольшая языковая модель на вашем компьютере расставляет в продиктованном тексте знаки, абзацы, списки и "
+            "заголовок. Интернет нужен только один раз, для загрузки модели. Проверено на узбекском, казахском и русском, "
+            "другие языки не проверены. Тексты короче 25 слов вставляются как обычно."
+        )
+        self.body.addWidget(label(hint, "muted", wrap=True))
+        if psutil.virtual_memory().total < service.WEAK_MEMORY:
+            text = tr("На этом компьютере мало оперативной памяти: форматирование будет медленным.")
+            self.body.addWidget(label(text, "error", wrap=True))
+
+        card = self.group(tr("Модель"))
+        self.pack = PackRow(app, packs.SMART, tr("Для форматирования нужна эта модель. Диктовка работает и без неё."))
+        card.add(self.pack)
+
+        card = self.group(tr("Когда форматировать"))
+        self.always = self.toggle(
+            card,
+            "smart_always",
+            tr("Всегда форматировать"),
+            tr("Каждую диктовку от 25 слов. Текст вставляется позже: сначала его обрабатывает модель"),
+        )
+        error = label("", "error", wrap=True)
+        error.hide()
+        self.key = hotkey_field(app, error, "smart_hotkey")
+        self.off = button(tr("Отключить"), self._off)
+        holder = QWidget()
+        inner = row(self.off, self.key)
+        inner.setContentsMargins(0, 0, 0, 0)
+        holder.setLayout(inner)
+        card.setting(
+            tr("Клавиша записи с форматированием"), holder, tr("Обычная клавиша остаётся такой же быстрой, как раньше")
+        )
+        self.key.setAccessibleName(tr("Клавиша записи с форматированием"))
+        card.add(error)
+        self.error = error
+        self.both = label(
+            tr(
+                "Включено и «Исправление ИИ». Для записи с форматированием работает только форматирование, без интернета."
+            ),
+            "muted",
+            wrap=True,
+        )
+        card.add(self.both)
+
+        card = self.group(tr("Как форматировать"))
+        styles = [("keep", tr("Упорядочить")), ("rewrite", tr("Переписать"))]
+        hint = tr(
+            "Упорядочить: слова не меняются, только знаки, заглавные буквы, абзацы, списки и заголовок. "
+            "Переписать: кроме того, убираются лишние слова"
+        )
+        self.style_choice = self.choice(card, "smart_style", tr("Стиль"), styles, hint)
+        devices = [("auto", tr("Авто")), ("cpu", tr("Процессор")), ("gpu", tr("Видеокарта"))]
+        hint = tr(
+            "Авто: отдельная видеокарта, если в ней достаточно свободной памяти, иначе процессор. На настоящей "
+            "видеокарте ещё не проверено"
+        )
+        self.choice(card, "smart_device", tr("Устройство форматирования"), devices, hint)
+        self.device = label("", "muted", wrap=True)
+        card.add(self.device)
+
+        card = self.group(tr("Попробовать"))
+        self.before = QPlainTextEdit(tabChangesFocus=True)
+        self.before.setAccessibleName(tr("Текст до форматирования"))
+        self.before.setPlainText(prompts.TRIAL.get(app.settings["ui_language"][:2], prompts.TRIAL["ru"]))
+        self.before.setFixedHeight(110)
+        self.after = QTextEdit(readOnly=True)
+        self.after.setAccessibleName(tr("Текст после форматирования"))
+        self.after.setPlaceholderText(tr("Здесь появится результат"))
+        self.after.setFixedHeight(210)
+        self.test = button(tr("Попробовать"), self._test, primary=True)
+        self.stop = button(tr("Остановить"), app.formatter.cancel)
+        self.state = label("", "muted", wrap=True)
+        card.add(self.before, row(self.test, self.stop, None), self.after, self.state)
+        self.body.addStretch(1)
+        self._asked = -1_000_000  # Dictations have positive numbers.
+        self._waiting = False
+        app.formatter.done.connect(self._answer)
+        app.formatter.state_changed.connect(self._show_device)
+        app.installer.finished.connect(self._changed)
+        app.status_changed.connect(self._show_state)
+        self.refresh()
+
+    def _off(self) -> None:
+        self.error.hide()
+        restyle(self.key, error=False)
+        self.app.drop_hotkey("smart_hotkey")
+
+    def _test(self) -> None:
+        text = self.before.toPlainText().strip()
+        if len(text.split()) < MIN_WORDS:
+            self.state.setText(tr("Нужно не меньше 25 слов"))
+            return
+        self._asked -= 1
+        self._waiting = True
+        self.after.clear()
+        self.state.setText(tr("Форматирование…"))
+        self.app.try_formatting(self._asked, text)
+        self._show_state()
+
+    def _answer(self, number: int, outcome, why: str) -> None:
+        if number != self._asked or not self._waiting:
+            return
+        self._waiting = False
+        if outcome:
+            self.after.setHtml(markup.to_html(outcome.blocks))
+            place = outcome.device.name or tr("процессор")
+            self.state.setText(
+                tr("Готово за {seconds} с. Устройство: {device}", seconds=round(outcome.seconds, 1), device=place)
+            )
+        else:
+            self.state.setText(tr("Не получилось: {reason}", reason=service.explain(why)))
+        self._show_state()
+        self._show_device()
+
+    def _changed(self, _key: str = "") -> None:
+        self.refresh()
+
+    def _show_state(self) -> None:
+        ready = service.ready()
+        self.test.setEnabled(ready and not self._waiting)
+        self.stop.setEnabled(self._waiting)
+        self.always.setEnabled(ready or self.app.settings["smart_always"])
+
+    def _show_device(self) -> None:
+        formatter = self.app.formatter
+        device = formatter.device or formatter.last_device
+        if formatter.gpu_problem:
+            reason = service.explain(formatter.gpu_problem)
+            text = tr("Видеокарта отключена до перезапуска программы: {reason}. Работает процессор.", reason=reason)
+        elif device is None:
+            text = tr("Устройство станет известно после первой загрузки модели")
+        else:
+            text = tr("Сейчас работает: {device}", device=device.name or tr("процессор"))
+        self.device.setText(text)
+
+    def refresh(self) -> None:
+        """Show the settings."""
+        super().refresh()
+        s = self.app.settings
+        self.key.show_value(s["smart_hotkey"])
+        self.off.setVisible(bool(s["smart_hotkey"]))
+        self.both.setVisible(s["ai_enabled"] and (s["smart_always"] or bool(s["smart_hotkey"])))
+        self.pack.refresh()
+        self._show_state()
+        self._show_device()
+
+    def hidden(self) -> None:
+        """Stop a test that was left running."""
+        if self._waiting:
+            self.app.formatter.cancel()
+
+
 class AiPage(SettingsPage):
     """The optional correction by a language model."""
 
@@ -993,7 +1155,8 @@ class AboutPage(SettingsPage):
         self.toggle(card, "check_updates", tr("Проверять обновления раз в день"), hint)
         card.add(self.state, self.bar, row(self.check, self.get, self.stop, news, None))
         credits = tr(
-            "Модель GigaAM Multilingual v2 (MIT) · Silero VAD (MIT) · ONNX Runtime (MIT) · Qt (LGPL) · FFmpeg (LGPL)"
+            "Модель GigaAM Multilingual v2 (MIT) · Silero VAD (MIT) · ONNX Runtime (MIT) · Qt (LGPL) · FFmpeg (LGPL) · "
+            "Qwen3.5-2B (Apache 2.0) · llama.cpp (MIT)"
         )
         self.body.addWidget(label(credits, "muted", wrap=True))
         self.body.addStretch(1)

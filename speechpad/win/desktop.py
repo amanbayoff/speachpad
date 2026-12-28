@@ -11,7 +11,7 @@ from PySide6.QtGui import QGuiApplication
 
 log = logging.getLogger(__name__)
 WINDOWS = sys.platform == "win32"
-_VK_BACK, _VK_SHIFT, _VK_CONTROL, _VK_V = 0x08, 0x10, 0x11, 0x56
+_VK_BACK, _VK_SHIFT, _VK_CONTROL, _VK_V, _VK_Z = 0x08, 0x10, 0x11, 0x56, 0x5A
 _KEY_UP = 2
 _MODIFIERS = (0x10, 0x11, 0x12, 0x5B, 0x5C)
 # Tells clipboard managers and the Windows clipboard history to leave our text alone.
@@ -179,7 +179,16 @@ def _type_keys(text: str) -> bool:
     return True
 
 
-def insert(text: str, with_shift: bool = False, give_back: bool = True) -> bool:
+def rich(text: str, html: str = "") -> QMimeData:
+    """Return a content for the clipboard: every program takes the form it knows."""
+    data = QMimeData()
+    data.setText(text)
+    if html:
+        data.setHtml(html)
+    return data
+
+
+def insert(text: str, with_shift: bool = False, give_back: bool = True, html: str = "") -> bool:
     """Paste text where the cursor is with Ctrl+V or Ctrl+Shift+V, and give the clipboard back afterwards."""
     if not WINDOWS:
         return False
@@ -192,8 +201,7 @@ def insert(text: str, with_shift: bool = False, give_back: bool = True) -> bool:
             return _type_keys(text)
     give_back = give_back and answers
     saved = backup(clipboard.mimeData()) if give_back else QMimeData()
-    data = QMimeData()
-    data.setText(text)
+    data = rich(text, html)
     for name in _PRIVATE:
         data.setData(f'application/x-qt-windows-mime;value="{name}"', QByteArray(b"\0\0\0\0"))
     clipboard.setMimeData(data)
@@ -224,6 +232,14 @@ def erase(count: int) -> bool:
             return False
         time.sleep(0.01)
     return True
+
+
+def take_back() -> bool:
+    """Press Ctrl+Z: a formatted text has other characters in every program, so they cannot be counted."""
+    if not WINDOWS:
+        return False
+    _wait_for_free_keys()
+    return _press((_VK_CONTROL, 0), (_VK_Z, 0), (_VK_Z, _KEY_UP), (_VK_CONTROL, _KEY_UP))
 
 
 def fullscreen() -> bool:

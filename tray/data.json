@@ -38,6 +38,7 @@
   "hotkey_paste": "",
   "load": "first",
   "microphone": "",
+  "smart_hotkey": "",
   "sound": true,
   "ui_language": "ru",
   "wake_enabled": false,

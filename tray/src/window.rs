@@ -37,7 +37,7 @@ const STOP_ITEM: usize = 3;
 const QUIT_ITEM: usize = 4;
 
 /// The numbers of the hotkeys, as in `speechpad/win/hotkey.py`.
-const KEY_IDS: [i32; 3] = [1, 4, 5];
+const KEY_IDS: [i32; 4] = [1, 4, 5, 6];
 const ESCAPES: [i32; 2] = [2, 3];
 const PASTE: usize = 2;
 

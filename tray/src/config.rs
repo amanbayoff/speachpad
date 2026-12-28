@@ -32,8 +32,8 @@ pub struct Texts {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub texts: Texts,
-    /// Name and combination of the hotkey, the second hotkey and the one that pastes again.
-    pub keys: [Option<(String, Key)>; 3],
+    /// Name and combination of the hotkey, the second one, the one that pastes again and the one that formats.
+    pub keys: [Option<(String, Key)>; 4],
     pub hold: bool,
     pub escape: bool,
     pub sound: bool,
@@ -43,7 +43,7 @@ pub struct Settings {
 }
 
 /// The settings that hold the keys, in the order of `Settings::keys`.
-pub const SLOTS: [&str; 3] = ["hotkey", "hotkey2", "hotkey_paste"];
+pub const SLOTS: [&str; 4] = ["hotkey", "hotkey2", "hotkey_paste", "smart_hotkey"];
 
 /// Return the combination, or `None` when it is not usable.
 pub fn parse(text: &str, data: &Value) -> Option<Key> {
@@ -144,7 +144,7 @@ mod tests {
         for text in [None, Some("{broken"), Some("[]"), Some("7"), Some(r#"{"hotkey": 5, "sound": "yes"}"#)] {
             let settings = Settings::new(text);
             assert_eq!(settings.keys[0].as_ref().unwrap().0, "Ctrl+Alt+Space");
-            assert!(settings.keys[1].is_none() && settings.keys[2].is_none());
+            assert!(settings.keys[1..].iter().all(Option::is_none));
             assert!(!settings.hold && settings.escape && settings.sound && settings.program_needed);
             assert_eq!(settings.texts.quit, "Выход");
         }
@@ -152,11 +152,12 @@ mod tests {
 
     #[test]
     fn the_choices_of_the_person_count() {
-        let text = r#"{"ui_language": "uz", "hotkey": "F8", "hotkey2": "Ctrl+Alt+R", "hotkey_mode": "hold",
+        let text = r#"{"ui_language": "uz", "hotkey": "F8", "hotkey2": "Ctrl+Alt+R", "smart_hotkey": "Shift+F9", "hotkey_mode": "hold",
             "escape_cancels": false, "sound": false, "microphone": "Микрофон (USB)", "wizard_done": true}"#;
         let settings = Settings::new(Some(text));
         assert_eq!(settings.keys[0].as_ref().unwrap().1, Key { modifiers: 0, code: 0x77 });
         assert_eq!(settings.keys[1].as_ref().unwrap().0, "Ctrl+Alt+R");
+        assert_eq!(settings.keys[3].as_ref().unwrap().1, Key { modifiers: 4, code: 0x78 });
         assert!(settings.hold && !settings.escape && !settings.sound && !settings.program_needed);
         assert_eq!(settings.microphone, "Микрофон (USB)");
         assert_eq!(settings.texts.quit, "Chiqish");

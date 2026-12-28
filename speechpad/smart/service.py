@@ -150,12 +150,17 @@ class Formatter(QObject):
             if self._warming:
                 self._warming.stop.set()
 
-    def unload(self) -> None:
-        """Give the memory back as soon as nothing is going on."""
+    def unload(self, wait: bool = False) -> None:
+        """Give the memory back as soon as nothing is going on, or stop everything and wait for it."""
+        if wait:
+            self.cancel()
         if self._thread is not None:
             if self._warming:
                 self._warming.stop.set()
-            self._put(_Request("unload"))
+            request = _Request("unload")
+            self._put(request)
+            if wait:
+                request.stop.wait(5)
 
     def find_cards(self) -> None:
         """Look for video cards; the answer comes with the signal `cards_found`."""
@@ -196,6 +201,7 @@ class Formatter(QObject):
     def _do(self, request: _Request) -> None:
         if request.kind == "unload":
             self._drop()
+            request.stop.set()  # Somebody may wait for it.
         elif request.kind == "cards":
             self._tell(self.cards_found, engine.devices(program()))
         elif request.kind == "warm":
