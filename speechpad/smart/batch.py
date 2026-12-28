@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QObject, Signal
 
 from speechpad.smart import engine, ready
-from speechpad.smart.markup import TEXT, Block
+from speechpad.smart.markup import TEXT, TITLE, Block
 
 log = logging.getLogger(__name__)
 WAITING, WORKING, DONE, FAILED, STOPPED = "waiting", "working", "done", "failed", "stopped"
@@ -33,6 +33,7 @@ class Job:
     position: int = 0  # The piece that comes next.
     plain: int = 0  # Pieces that stayed as they were, because the model did not manage them.
     failures: int = 0
+    since: int = TITLE_EVERY  # Pieces since the last title.
 
     @property
     def open(self) -> bool:
@@ -115,8 +116,9 @@ class Batch(QObject):
             self._end(job, FAILED if nothing else DONE, job.why if nothing else "")
             self._go()
             return
-        prose = sum(isinstance(piece, str) for piece in job.pieces[: job.position])
-        title = job.titles == MANY and prose % TITLE_EVERY == 0 or job.titles == FIRST and prose == 0
+        # Not every title that the model finds is good enough. Then the next piece may have one.
+        first = not any(isinstance(piece, str) for piece in job.pieces[: job.position])
+        title = job.titles == MANY and job.since >= TITLE_EVERY or job.titles == FIRST and first
         job.state = WORKING
         self._asking = True  # To make room for the model may change the state of the program.
         try:
@@ -130,6 +132,8 @@ class Batch(QObject):
         self._number, job = 0, self._jobs[0]
         if outcome:
             job.blocks += outcome.blocks
+            titled = any(block.kind == TITLE for block in outcome.blocks)
+            job.since = 1 if titled else job.since + 1
             job.failures = 0
         else:
             job.failures += 1

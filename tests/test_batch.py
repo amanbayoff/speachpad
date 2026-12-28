@@ -72,6 +72,16 @@ def test_no_word_is_lost_between_the_pieces(app, model):  # noqa: F811
     assert titles == [i % batch.TITLE_EVERY == 0 for i in range(len(titles))] and len(titles) > 10
 
 
+def test_a_title_that_was_not_good_enough_is_tried_again(app, model):  # noqa: F811
+    app.batch.start(LONG, batch.MANY)
+    for _ in range(2):
+        number, text, _title = model.asked[-1]
+        app.formatter.done.emit(number, Outcome([markup.Block(markup.TEXT, [text])], CPU), "")
+    model.answer()
+    model.answer()
+    assert [title for *_, title in model.asked[:4]] == [True, True, True, False]
+
+
 def test_dictation_goes_first(app, model):  # noqa: F811
     seen = []
     app.batch.changed.connect(lambda job: seen.append(job.percent))

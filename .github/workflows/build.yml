@@ -46,6 +46,8 @@ jobs:
           "Exit code of the tests: $code"
           # A process that ended in the middle says nothing: show where it was.
           if ($code -and -not (Select-String tests.log -Pattern ' in [\d.]+s')) { pytest -v -s 2>&1 | Select-Object -Last 60 }
+          # Every test has passed and the process crashed on its way out: find the file that is to blame.
+          if ($code -lt 0) { foreach ($file in Get-ChildItem tests/test_*.py) { pytest -q $file | Out-Null; "$($file.Name): $LASTEXITCODE" } }
           if ($code) { exit 1 }
       - name: Check and build the background program
         working-directory: tray
