@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,9 +20,10 @@ from PySide6.QtWidgets import (
 from speechpad import export
 from speechpad.files import DONE, EMPTY, FAILED, STOPPED, WAITING, WORKING, Item, save_all
 from speechpad.i18n import tr
+from speechpad.languages import guess_language
 from speechpad.smart import markup
 from speechpad.ui import theme
-from speechpad.ui.pages import progress
+from speechpad.ui.pages import LessonBar, progress
 from speechpad.ui.widgets import Card, Choice, Page, button, label, restyle, row, write
 
 _START, _END = (QTextCharFormat.Property.UserProperty + i for i in (1, 2))
@@ -83,6 +84,8 @@ class DropZone(QFrame):
 
 class Transcript(QTextEdit):
     """A text whose words know their time, also after corrections by hand."""
+
+    left = Signal()  # The cursor went away: a correction is finished.
 
     def __init__(self, clicked):
         super().__init__(acceptRichText=False)
@@ -173,6 +176,11 @@ class Transcript(QTextEdit):
         selection.format.setForeground(QColor(theme.colors["accent"]))
         self.setExtraSelections([selection])
 
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        """Tell that a correction is finished."""
+        super().focusOutEvent(event)
+        self.left.emit()
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         """Tell where a click without a selection went."""
         super().mouseReleaseEvent(event)
@@ -212,6 +220,7 @@ class FilesPage(Page):
         self.state = label("", "ok")
         self.text = Transcript(self._clicked)
         self.text.textChanged.connect(self._edited)
+        self.text.left.connect(self._learn)
         self.view = QTextEdit(readOnly=True)
         self.view.setAccessibleName(tr("С форматированием"))
         self.view.setMinimumHeight(170)
@@ -237,11 +246,12 @@ class FilesPage(Page):
         self.save = button(tr("Сохранить…"), self._save, primary=True)
         self.save_every = button(tr("Сохранить все в папку…"), self._save_every)
         result.add(row(self.name, None, self.state), row(self.format, self.look, self.formatting, None))
-        result.add(self.text, self.view, self.sound, self.click)
+        result.add(self.text, self.view, LessonBar(app, "files"), self.sound, self.click)
         result.add(row(self.kind, self.save, self.save_every, None))
         self.body.addWidget(result, 1)
 
         self._loading = False
+        self._before = ""  # The text before the correction that goes on.
         self._shown: list | None = None  # The formatted text on the screen.
         self._timer = QTimer(self, interval=150, timeout=self._follow)  # Runs only while a file plays.
         self.queue.changed.connect(self.refresh)
@@ -264,6 +274,7 @@ class FilesPage(Page):
 
     def _select(self, item: Item | None) -> None:
         if item is not self.item:
+            self._learn()
             self.player.stop()
             self.item = item
             self._show_text()
@@ -347,6 +358,7 @@ class FilesPage(Page):
 
     def _show_text(self) -> None:
         self._loading = True
+        self._before = ""
         if self.item is None:
             self.text.clear()
         elif self.item.state == DONE:
@@ -381,7 +393,15 @@ class FilesPage(Page):
 
     def _edited(self) -> None:
         if not self._loading and self.item and self.item.state == DONE:
+            self._before = self._before or self.item.text
             self.queue.edit(self.item, self.text.lines())
+
+    def _learn(self) -> None:
+        """Look which words were corrected since the last time."""
+        if self._before and self.item:
+            old, self._before = self._before, ""
+            lang = guess_language(old, self.item.settings["languages"])
+            self.app.learn(old, self.item.text, lang, place="files")
 
     # Sound -------------------------------------------------------------------------------------
 
@@ -429,6 +449,7 @@ class FilesPage(Page):
 
     def hidden(self) -> None:
         """Stop the sound."""
+        self._learn()
         self.player.pause()
         self._follow()
 

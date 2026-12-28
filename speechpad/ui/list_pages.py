@@ -263,6 +263,12 @@ class CommandsPage(ListPage):
             tr("Исправлять слова по словарю"),
             tr("Слова, которые модель пишет неправильно: имена, названия, термины."),
         )
+        self.learn = self.toggle(
+            card,
+            "learn_words",
+            tr("Предлагать исправленные слова"),
+            tr("Когда вы исправляете слово в окне SpeechPad. Без вашего согласия ничего не добавляется."),
+        )
         self.add_word = button(tr("＋ Добавить слово"), lambda: self._edit("dictionary", None))
         self.save_words = button(tr("Экспорт"), self._export)
         hint = tr("Файл TXT, в строке «как распознаётся = как писать», или CSV с двумя столбцами из Excel")
@@ -300,6 +306,7 @@ class CommandsPage(ListPage):
         words = [(i, (d["heard"], d["write"])) for i, d in enumerate(s["dictionary"])]
         self._fill(self.words, "dictionary", words, 260)
         self.words.setEnabled(s["dictionary_enabled"])
+        self.learn.setEnabled(s["dictionary_enabled"])
         self.add_word.setEnabled(s["dictionary_enabled"] and len(words) < wordlist.MAX_WORDS)
         self.save_words.setEnabled(bool(words))
 

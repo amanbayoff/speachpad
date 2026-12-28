@@ -64,6 +64,33 @@ def progress(job) -> str:
     return tr("Часть текста осталась без форматирования: модель не справилась с ней") if job.plain else ""
 
 
+class LessonBar(QWidget):
+    """Asks, without a window and without a sound, whether a corrected word belongs in the dictionary."""
+
+    def __init__(self, app, place: str):
+        super().__init__()
+        self.app, self.place = app, place
+        self.question = label("", wrap=True)
+        self.yes = button(tr("Запомнить"), lambda: app.answer_lesson(True))
+        self.no = button(tr("Не нужно"), lambda: app.answer_lesson(False))
+        line = row(self.question, self.yes, self.no)
+        line.setStretch(0, 1)
+        line.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(line)
+        app.lesson_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show the first word that is waiting for an answer."""
+        lesson = self.app.lessons[0] if self.app.lessons else None
+        own = lesson is not None and lesson.place == self.place
+        if own:
+            self.question.setText(
+                tr("Всегда писать «{new}» вместо «{old}»?", new=lesson.written, old=lesson.seen),
+            )
+        self.setVisible(own)
+
+
 class HomePage(Page):
     """The record button and the last result."""
 
@@ -89,17 +116,23 @@ class HomePage(Page):
         self.body.addSpacing(6)
         card = Card()
         self.time = label("", "muted")
-        self.text = QTextEdit(readOnly=True)
+        self.text = QTextEdit(readOnly=True, acceptRichText=False)
         self.text.setObjectName("plain")
         self.text.document().setDocumentMargin(0)
         self.text.setPlaceholderText(tr("Здесь появится распознанный текст"))
         self.text.setMinimumHeight(90)
         self.undo = button(tr("Отменить последнее"), app.undo)
-        self.copy = button(tr("Копировать"), app.copy_last, primary=True)
+        self.copy = button(tr("Копировать"), self._copy, primary=True)
+        self.keep = button(tr("Сохранить исправление"), self._keep)
+        self.keep.hide()
+        self._row: int | None = None  # The row whose text a person is correcting, and the time of that text.
+        self._at: datetime | None = None
+        self._filling = False
+        self.text.textChanged.connect(self._edited)
         self.teach = button(tr("В словарь…"), self._teach)
         self.teach.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
         card.add(row(label(tr("Последний результат"), "cardTitle"), None, self.time), self.text)
-        card.add(row(self.copy, self.undo, self.teach, None))
+        card.add(LessonBar(app, "home"), row(self.copy, self.keep, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
         self.model = label("", "ok")
         self.body.addLayout(row(label(tr("Состояние модели"), "muted"), None, self.model))
@@ -108,6 +141,7 @@ class HomePage(Page):
         app.result_ready.connect(self._result)
         app.history_changed.connect(self._result)
         app.settings_changed.connect(self.refresh)
+        self._fill()
         self.refresh()
 
     def refresh(self) -> None:
@@ -165,11 +199,46 @@ class HomePage(Page):
 
     def _result(self, *_) -> None:
         last = self.app.last
+        if self._row is not None and (self._row != last.row or self._at != last.at) and last.at:
+            self._keep()  # A new text comes. The correction of the one before must not be lost.
+        elif self._row is not None and last.at:
+            return
+        self._fill()
+
+    def _fill(self) -> None:
+        last = self.app.last
+        self._filling, self._row = True, None
         if self.text.toPlainText() != last.text:
             self.text.setPlainText(last.text)
+        self._filling = False
+        self.text.setReadOnly(not last.text)
+        self.keep.hide()
         self.time.setText(when(last.at) if last.at else "")
 
+    def _edited(self) -> None:
+        if not self._filling and self._row is None:
+            self._row, self._at = self.app.last.row, self.app.last.at
+            self.keep.show()
+
+    def _keep(self) -> None:
+        """Save the correction."""
+        if (row_id := self._row) is None:
+            return
+        self._row = None
+        if row_id or self._at == self.app.last.at:  # Without a history only the newest text can be changed.
+            self.app.correct_row(row_id, self.text.toPlainText())
+        self._fill()
+
+    def hidden(self) -> None:
+        """Save the correction when another page is opened."""
+        self._keep()
+
+    def _copy(self) -> None:
+        self._keep()
+        self.app.copy_last()
+
     def _teach(self) -> None:
+        self._keep()
         teach(self.app, self, self.app.last.row, self.text.textCursor().selectedText())
 
 

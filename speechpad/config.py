@@ -12,6 +12,7 @@ from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
 from speechpad.text.commands import ACTIONS, COMMANDS_VERSION, DEFAULT_COMMANDS, with_new
 from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
+from speechpad.text.learn import MAX_REJECTED, MOST_LETTERS
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ DEFAULTS = {
     "commands_version": COMMANDS_VERSION,
     "dictionary_enabled": True,
     "dictionary": [],
+    "learn_words": True,
+    "dictionary_rejected": [],  # Corrections that the person does not want in the dictionary.
     "snippets_enabled": True,
     "snippet_variables": False,
     "snippets": [],
@@ -149,6 +152,8 @@ def _valid(key: str, value) -> bool:
         return 50 <= value <= 98
     if key == "snippets":  # The limits keep the file far below MAX_FILE.
         return _rows(value, MAX_SNIPPETS, {"phrase": MAX_PHRASE, "text": MAX_TEXT}, {})
+    if key == "dictionary_rejected":
+        return _rows(value, MAX_REJECTED, {"heard": MOST_LETTERS, "write": MOST_LETTERS}, {})
     if key == "fillers":
         return _rows(value, MAX_FILLERS, {"word": MAX_FILLER}, {"lang": ("all", "uz", "ru", "kk"), "where": PLACES})
     if key == "profiles":

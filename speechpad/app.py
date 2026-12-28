@@ -29,7 +29,9 @@ from speechpad.smart import markup, prompts, service
 from speechpad.smart.batch import DONE, FAILED, FIRST, NONE, Batch, Job
 from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
+from speechpad.text.learn import MAX_REJECTED, Lesson, lessons
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
+from speechpad.text.wordlist import MAX_WORDS
 from speechpad.win import autostart, desktop, secret, tray, volume
 from speechpad.win.hotkey import SELECTED, SLOTS, Hotkey, parse
 
@@ -93,6 +95,7 @@ class App(QObject):
     settings_changed = Signal()
     notice = Signal(str, str)
     model_needed = Signal()
+    lesson_changed = Signal()  # A corrected word is offered for the dictionary, or not any more.
     smart_model_needed = Signal()  # Somebody wants the formatting, but its model is not there.
     window_wanted = Signal()  # The wake phrase asks for the window.
     rest_wanted = Signal()  # Nobody has used the program for some time.
@@ -119,6 +122,7 @@ class App(QObject):
         self.selection = Selection(self)
         self.batch = Batch(self)
         self.files = FileQueue(self)
+        self.lessons: list[Lesson] = []  # Corrected words that are offered for the dictionary.
         self.row_jobs: dict[int, Job] = {}  # Rows of the history that are being formatted.
         self.wake = Listener(str(models_folder()), str(data_dir() / "speechpad.log"))
         self._closed = False
@@ -915,13 +919,62 @@ class App(QObject):
         else:
             self.notice.emit(tr("История очищена"), "info")
 
+    def correct_row(self, row_id: int, text: str) -> None:
+        """Save the last result, or its row of the history, after a person has corrected it."""
+        row = self.history.get(row_id) if row_id else None
+        own = row_id == self.last.row
+        if row is None and not own:
+            return
+        old = row["text"] if row else self.last.text
+        text = text.strip()
+        if not text or text == old:
+            return
+        blocks = markup.corrected(blocks_of(row) if row else self.last.blocks, text)
+        plain = (row["plain"] if row else self.last.plain) or "" if blocks else ""
+        text = markup.to_plain(blocks) if blocks else text
+        try:
+            if blocks:
+                self.history.set_formatted(row_id, blocks, plain)
+            else:
+                self.history.change(row_id, text)
+        except (sqlite3.Error, OSError):
+            log.exception("The correction was not written")
+            self.notice.emit(tr("История не сохранена. Проверьте свободное место на диске."), "warning")
+        if own:
+            self._show_last(text, blocks, plain)
+        self.learn(old, text, row["lang"] if row else self.last.lang, row_id)
+        self.history_changed.emit()
+
+    def learn(self, old: str, new: str, lang: str, row: int = 0, place: str = "home") -> None:
+        """Offer the words that were corrected for the dictionary. Nothing is added without a consent."""
+        self.lessons = lessons(old, new, lang, self.settings, row, place) or self.lessons
+        self.lesson_changed.emit()
+
+    def answer_lesson(self, agreed: bool) -> None:
+        """Take the word that is offered into the dictionary, or never offer it again."""
+        if not self.lessons:
+            return
+        lesson, *self.lessons = self.lessons
+        if not agreed:
+            rejected = [*self.settings["dictionary_rejected"], lesson.pair]
+            self.change(dictionary_rejected=rejected[-MAX_REJECTED:])
+        elif len(self.settings["dictionary"]) >= MAX_WORDS:
+            self.notice.emit(tr("В словаре может быть до {count} слов", count=MAX_WORDS), "warning")
+        else:
+            self._learn(lesson.heard, lesson.write)
+            self.notice.emit(tr("Слово добавлено в словарь"), "info")
+        self.lesson_changed.emit()
+
+    def _learn(self, heard: str, write: str) -> None:
+        rows = [r for r in self.settings["dictionary"] if r["heard"].lower() != heard.lower()]
+        self.change(dictionary=[*rows, {"heard": heard, "write": write}])
+
     def teach_word(self, row_id: int, seen: str, write: str) -> None:
         """Remember the right spelling of a word and correct the text where it was noticed."""
         row = self.history.get(row_id)
         lang = row["lang"] if row else self.last.lang  # The row may have been deleted while the home page shows it.
         heard, shown = spelling(seen, write, lang, self.settings["uz_alphabet"])
-        rows = [r for r in self.settings["dictionary"] if r["heard"].lower() != heard.lower()]
-        self.change(dictionary=[*rows, {"heard": heard, "write": write}])
+        self._learn(heard, write)
         blocks = blocks_of(row) if row else self.last.blocks
         text, dictated = row["text"] if row else self.last.text, row["plain"] if row else self.last.plain
         if blocks:

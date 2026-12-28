@@ -357,6 +357,25 @@ def convert(blocks: list[Block], change) -> list[Block]:
     return [Block(b.kind, [change(line) for line in b.lines], b.lead) for b in blocks]
 
 
+def corrected(blocks: list[Block], text: str) -> list[Block]:
+    """Return the blocks with the words of `text`: their plain text after a person has corrected it.
+
+    With more or fewer lines nobody knows which of them is what: then there are no blocks.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != sum(len(block.lines) for block in blocks):
+        return []
+    rest, result = iter(lines), []
+    for block in blocks:
+        own = [next(rest) for _ in block.lines]
+        if block.kind == LIST:
+            own = [line.removeprefix("-").strip() for line in own]
+        if not all(own):
+            return []
+        result.append(Block(block.kind, own, block.lead))
+    return result
+
+
 def pack(blocks: list[Block]) -> list:
     """Return a form for JSON."""
     return [[b.kind, b.lines, b.lead] for b in blocks]
