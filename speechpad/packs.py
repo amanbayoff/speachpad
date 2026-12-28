@@ -209,7 +209,7 @@ WAKE = Pack(
     ),
     folder="wake",
 )
-# The offline formatting: Qwen3.5-2B of Alibaba Cloud (Apache 2.0) and the engine built by .github/workflows/format.yml
+# The offline formatting: Qwen3.5-2B of Alibaba Cloud (Apache 2.0), made smaller by scripts/make_format_model.py, and the engine built by .github/workflows/format.yml
 # from llama.cpp (MIT). Both work on the processor and on a video card.
 SMART = Pack(
     "smart",
@@ -217,14 +217,10 @@ SMART = Pack(
     "Модель форматирования",
     (
         Item(
-            "Qwen3.5-2B-Q4_K_M.gguf",
-            1280835840,
-            "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-            (
-                f"{_GH}Qwen3.5-2B-Q4_K_M.gguf",
-                "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/"
-                "Qwen3.5-2B-Q4_K_M.gguf",
-            ),
+            "format-qwen3.5-2b-1.gguf",
+            1096198208,
+            "b422670eb338ddcf188c351470c5aac70a1299ef46b9b401a7b44be6c9bc1ea4",
+            (f"{_GH}format-qwen3.5-2b-1.gguf",),
         ),
         Item(
             "speechpad-format-win-x64-1.zip",

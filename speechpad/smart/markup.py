@@ -245,6 +245,8 @@ def _tidy(blocks: list[Block], title: str, plan: Plan, marks: list[str]) -> list
         wanted = [fold(w) for w in title.split()]
         if head.kind == TEXT and same and len(same) <= MAX_TITLE_WORDS and _alike(wanted, same):
             result[0] = Block(TITLE, [head.lines[0].rstrip(".:")])  # The person has said the title already.
+        elif head.lead and same[: len(wanted)] == wanted:
+            pass  # The bold line says the same, only whole.
         elif len(wanted) < 4 or [fold(w.strip(SOFT)) for w in head.lines[0].split()][: len(wanted)] != wanted:
             result.insert(0, Block(TITLE, [title]))
     return result

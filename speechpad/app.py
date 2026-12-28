@@ -24,7 +24,7 @@ from speechpad.languages import LANGUAGES, guess_language
 from speechpad.paths import data_dir, models_folder
 from speechpad.player import Player
 from speechpad.preview import Preview
-from speechpad.smart import markup, service
+from speechpad.smart import markup, prompts, service
 from speechpad.smart.engine import MIN_WORDS
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
@@ -554,7 +554,7 @@ class App(QObject):
         chosen = self._target.settings
         # Which language will be spoken is not known: the model reads the instruction of the most likely one.
         lang = self.last.lang if chosen["auto_language"] and self.last.lang else chosen["language"]
-        self.formatter.warm(lang, self.settings["smart_style"], self._smart_device(), self._reserved_vram())
+        self.formatter.warm(lang, prompts.KEEP, self._smart_device(), self._reserved_vram())
 
     def _format(self, number: int, job: _Job, result) -> None:
         if len(result.source.split()) < MIN_WORDS:  # One or two sentences have nothing to put in order.
@@ -571,7 +571,7 @@ class App(QObject):
             number,
             result.source,
             result.lang,
-            self.settings["smart_style"],
+            prompts.KEEP,
             self._smart_device(),
             self._reserved_vram(),
         )
@@ -606,9 +606,7 @@ class App(QObject):
         lang = guess_language(text, self.settings["languages"])
         if not self.formatter.loaded and service.memory_is_short() and not self.engine.busy:
             self.engine.unload()
-        self.formatter.ask(
-            number, text, lang, self.settings["smart_style"], self._smart_device(), self._reserved_vram()
-        )
+        self.formatter.ask(number, text, lang, prompts.KEEP, self._smart_device(), self._reserved_vram())
 
     def stop_formatting(self) -> None:
         """End the process with the model: its files are going to be deleted."""

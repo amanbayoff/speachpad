@@ -336,7 +336,7 @@ def test_a_model_archive_writes_only_into_its_folder(tmp_path):
 
 
 def test_foreign_settings_do_not_turn_the_formatting_on(app, tmp_path):  # noqa: F811
-    gift = {"smart_always": True, "smart_hotkey": "F9", "smart_device": "gpu", "smart_style": "rewrite"}
+    gift = {"smart_always": True, "smart_hotkey": "F9", "smart_device": "gpu"}
     path = tmp_path / "gift.json"
     path.write_text(json.dumps({"app": "SpeechPad", "settings": gift}), encoding="utf-8")
     app.import_settings(str(path))

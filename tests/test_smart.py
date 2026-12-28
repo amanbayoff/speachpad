@@ -103,6 +103,20 @@ def test_rewriting_leaves_out_only_words_without_a_fact():
             assert not any(c.isdigit() for c in word) and not plan.negative(word, lang)
 
 
+def test_a_cut_title_above_the_same_bold_line_goes():
+    text = "Oshxonamizning yozgi ishi haqida aytib beraman. Biz iyunda ochildik. Hozir 14 kishi ishlaydi."
+    answer = (
+        "# Oshxonamizning yozgi\n\nOshxonamizning yozgi ishi haqida aytib beraman:\n- Biz iyunda ochildik.\n"
+        "- Hozir 14 kishi ishlaydi."
+    )
+    assert [b.kind for b in read(answer, text)] == ["text", "list"]
+
+
+def test_the_engine_gets_the_marks_of_the_person():
+    rules = plan.make("Ertaga, soat 9 da kelaman. Kutib tur.", "uz").rules("keep")
+    assert rules["marks"] == {"1": ",", "5": "."}
+
+
 def test_a_greeting_does_not_begin_a_list():
     rules = plan.make("Hammaga salom. Bugun mashg'ulot bekor qilinmadi. Soat 19:00 da yig'ilamiz.", "uz").rules(
         "rewrite"
@@ -589,8 +603,8 @@ def test_a_history_of_1_5_4_is_kept(tmp_path):
 def test_new_settings_change_nothing(tmp_path):
     settings = Settings(tmp_path / "settings.json")
     assert not settings["smart_always"] and settings["smart_hotkey"] == ""
-    assert settings["smart_style"] == "keep" and settings["smart_device"] == "auto"
-    assert clean({"smart_style": "x", "smart_device": 5, "smart_always": "yes"}) == clean({})
+    assert settings["smart_device"] == "auto"
+    assert clean({"smart_device": 5, "smart_always": "yes"}) == clean({})
     assert DEFAULTS["smart_always"] is False
 
 

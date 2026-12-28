@@ -842,7 +842,7 @@ def smart() -> None:
     long = os.environ["TEST_LONG_WAV"]
     common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
     settings(
-        **common, hotkey_mode="toggle", smart_hotkey="Ctrl+Alt+F", smart_device="cpu", smart_style="keep",
+        **common, hotkey_mode="toggle", smart_hotkey="Ctrl+Alt+F", smart_device="cpu",
         smart_always=False, unload_minutes=15, restore_clipboard=True, escape_cancels=True,
     )  # fmt: skip
     start(SPEECHPAD_FAKE_MIC=long)
@@ -919,11 +919,11 @@ def smart() -> None:
         process.kill()
     check("the model never stays alone", wait(lambda: not formatters(), 10) is not None)
 
-    settings(restore_clipboard=False, smart_always=True, smart_style="rewrite", unload_minutes=5)
+    settings(restore_clipboard=False, smart_always=True, unload_minutes=5)
     start(SPEECHPAD_FAKE_MIC=long, SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
     window().close()
     speak("space")
-    done = typed("«always»: the ordinary key formats too, with the other style")
+    done = typed("«always»: the ordinary key formats too")
     page = rich_clipboard()
     say(page[:1500])
     check("the clipboard has HTML", "<p>" in page or "<li>" in page)
@@ -935,7 +935,7 @@ def smart() -> None:
     check("it was handed over by the small program", "Taken over from" in log_text())
     stop_all()
     check("nothing is left", wait(lambda: not formatters(), 10) is not None)
-    settings(restore_clipboard=True, smart_always=False, smart_hotkey="", smart_style="keep", unload_minutes=15)
+    settings(restore_clipboard=True, smart_always=False, smart_hotkey="", unload_minutes=15)
     target.root.destroy()
 
 

@@ -78,6 +78,7 @@ struct Rules {
     // Where a sentence, an item of a list and a line before a list may end: before these words. The person's own
     // punctuation says that, so the model cannot tear a sentence apart. Without it every place is open.
     std::vector<char> stop, item, colon, dash;
+    std::vector<Text> marks;          // keep: the person's own punctuation before these words.
     bool title = false, lists = true, bold = false, lines = true, calls = true;
     size_t max_title = 7, max_title_letters = 60, max_bold = 6;
 
@@ -90,6 +91,7 @@ struct Rules {
         item.resize(words.size());
         colon.resize(words.size());
         dash.resize(words.size());
+        marks.resize(words.size());
     }
 };
 
@@ -153,6 +155,28 @@ class Guide {
             if (found == NONE) found = i;
         }
         return found == NONE ? "" : encode(rules.words[found].substr(s.word.size()));
+    }
+
+    // keep: how the text goes on when the model changes nothing, until the end of the sentence.
+    std::string ahead(const State & s, size_t count) const {
+        if (s.at || !s.part.empty() || s.next >= rules.words.size()) return "";
+        bool item = s.place == State::BREAK && s.breaks == 1 && rules.lists && (s.after_colon || s.after_item);
+        bool line = s.place == State::BREAK && s.breaks == 2;
+        if (s.place != State::WORD && s.place != State::MARK && s.place != State::SPACE && s.place != State::JOINED &&
+            s.place != State::DASH && !item && !line) return "";
+        if (s.place == State::MARK && s.mark != ',') return "";  // A new line may follow.
+        Text out = item ? U"- " : s.place == State::DASH ? U" " : U"";
+        for (size_t i = s.next; i < rules.words.size() && i < s.next + count; i++) {
+            bool begun = i == s.next && s.place != State::WORD;  // The mark or the space is there already.
+            const Text & mark = rules.marks[i];
+            if (!begun && !mark.empty() && mark != U",") break;
+            if (rules.new_line[i]) break;
+            if (!begun) out += mark;
+            if (i > s.next || s.place == State::WORD || s.place == State::MARK) out += U' ';
+            Text word = rules.words[i];
+            out += word;
+        }
+        return encode(out);
     }
 
     // Whether the next letter would begin a word that may be left out.

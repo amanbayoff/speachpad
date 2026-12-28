@@ -108,7 +108,9 @@ class Writer {
         llama_context_params cp = llama_context_default_params();
         cp.n_ctx = context;
         cp.n_batch = cp.n_ubatch = 512;
-        cp.n_seq_max = 1;
+        cp.n_seq_max = 2;  // The second one remembers the place where a guess began.
+        cp.kv_unified = true;
+        cp.n_outputs_max = OUTPUTS;  // Scores for every place of a batch would take half a gigabyte.
         cp.n_threads = cp.n_threads_batch = threads;
         cp.abort_callback = cancelled;
         cp.no_perf = true;
@@ -131,6 +133,7 @@ class Writer {
         if (model) llama_model_free(model);
     }
 
+    static constexpr uint32_t OUTPUTS = 48;
     double load_seconds = 0;
 
     json answer(const json & request) {
@@ -158,31 +161,42 @@ class Writer {
 
         State state;
         std::string text;
-        size_t made = 0, chosen = 0;
+        size_t made = 0, chosen = 0, guessed = 0, wrong = 0;
+        size_t ahead = request.value("guess", 0);  // So many words are computed at once.
         bool ended = false;
         while (made < limit) {
             if (cancelled(nullptr)) throw Problem{"cancelled"};
             if (since(started) > seconds) throw Problem{"time"};
-            llama_token token = guided ? pick(guide, state, skip) : greedy();
+            llama_token token = guided ? pick(guide, state, skip, scores()) : greedy();
             chosen++;
             if (token == LLAMA_TOKEN_NULL) throw Problem{"stuck"};
             if (llama_vocab_is_eog(vocab, token)) { ended = true; break; }
-            std::vector<llama_token> next{token};
-            text += pieces[token];
+            std::string added = pieces[token];
             if (guided) {
                 guide.feed(state, pieces[token]);
                 std::string forced = guide.rest(state);
-                if (!forced.empty() && guide.feed(state, forced)) {
-                    text += forced;
-                    for (llama_token t : tokens(forced, false)) next.push_back(t);
-                }
-                if (guide.rules.keep && guide.done(state) && state.place != State::WORD) { ended = true; break; }
+                if (!forced.empty() && guide.feed(state, forced)) added += forced;
+                if (guide.rules.keep && guide.done(state) && state.place != State::WORD) { text += added; ended = true; break; }
             }
-            made += next.size();
-            process(next);
+            text += added;
+            std::vector<llama_token> next = added == pieces[token] ? std::vector<llama_token>{token} : tokens(added, false);
+            std::string guess = ahead && guide.rules.keep && !state.in_title ? guide.ahead(state, ahead) : "";
+            if (guess.empty()) {
+                made += next.size();
+                process(next);
+                continue;
+            }
+            // The words are known, only the marks between them are not. So the rest of the sentence is computed in one go
+            // as the person punctuated it, and the model says at every place whether it agrees.
+            std::vector<llama_token> more = tokens(guess, false);
+            guessed++;
+            size_t agreed = check(guide, state, next, more, text);
+            made += next.size() + agreed;
+            chosen += agreed;
+            wrong += agreed < more.size();
         }
         if (!ended) throw Problem{"limit"};
-        return {{"text", text}, {"tokens", made}, {"steps", chosen}, {"prompt_seconds", prompt_seconds}, {"seconds", since(started)}};
+        return {{"text", text}, {"tokens", made}, {"steps", chosen}, {"guesses", guessed}, {"wrong", wrong}, {"prompt_seconds", prompt_seconds}, {"seconds", since(started)}};
     }
 
   private:
@@ -210,6 +224,9 @@ class Writer {
         mark("item", out.item);
         mark("colon", out.colon);
         mark("dash", out.dash);
+        const json marks = r.value("marks", json::object());
+        for (const auto & [i, m] : marks.items())
+            if (std::stoul(i) < out.marks.size()) out.marks[std::stoul(i)] = decode(m.template get<std::string>());
         for (const Text & w : out.words) if (w.empty()) throw Problem{"request"};
         if (out.words.empty()) throw Problem{"request"};
         out.title = r.value("title", false);
@@ -229,20 +246,75 @@ class Writer {
     }
 
     void process(const std::vector<llama_token> & list) {
+        process(list, [](size_t) { return false; });
+    }
+
+    // The scores are kept for the last token and where `wanted` says so.
+    template <typename Wanted> std::vector<int32_t> process(const std::vector<llama_token> & list, Wanted wanted) {
+        std::vector<int32_t> places;
         for (size_t i = 0; i < list.size();) {
             llama_batch_ext_clear(batch);
             size_t end = std::min(list.size(), i + 512);
-            int32_t last = -1;
             for (; i < end; i++) {
-                last = llama_batch_ext_add_token(batch, 0, list[i]);
-                llama_batch_ext_set_pos(batch, last, &position);
+                int32_t place = llama_batch_ext_add_token(batch, 0, list[i]);
+                llama_batch_ext_set_pos(batch, place, &position);
+                if (i + 1 == list.size() || wanted(i)) llama_batch_ext_set_output_logits(batch, place, true);
+                places.push_back(place);
                 position++;
             }
-            if (i == list.size()) llama_batch_ext_set_output_logits(batch, last, true);
             int code = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
             if (cancelled(nullptr)) throw Problem{"cancelled"};
             if (code) throw Problem{"compute"};
         }
+        return places;
+    }
+
+    // Compute `next` and then `more`, which is a guess. Return how many tokens of the guess the model would write too; what
+    // comes after them is forgotten.
+    size_t check(const Guide & guide, State & state, const std::vector<llama_token> & next,
+                 const std::vector<llama_token> & more, std::string & text) {
+        // Inside of a word nothing is chosen, so only the other places need the scores.
+        std::vector<char> open;
+        State s = state;
+        size_t usable = 0;
+        for (; usable < more.size(); usable++) {
+            open.push_back(!(s.place == State::WORD && s.at));
+            if (!guide.feed(s, pieces[more[usable]])) break;
+        }
+        open.resize(usable);
+        llama_memory_t memory = llama_get_memory(ctx);
+        llama_memory_seq_rm(memory, 1, -1, -1);
+        llama_memory_seq_cp(memory, 0, 1, -1, -1);
+        llama_pos before = position;
+        std::vector<llama_token> all = next;
+        all.insert(all.end(), more.begin(), more.begin() + usable);
+        std::vector<int32_t> places = process(all, [&](size_t i) { return i + 1 >= next.size() && i + 1 - next.size() < usable && open[i + 1 - next.size()]; });
+        size_t agreed = 0;
+        std::string rest;
+        for (size_t i = 0; i < usable; i++) rest += pieces[more[i]];
+        size_t at = 0;
+        for (; agreed < usable; agreed++) {
+            if (open[agreed]) {
+                llama_token token = pick(guide, state, 0, scores(places[next.size() - 1 + agreed]));
+                if (token == LLAMA_TOKEN_NULL) throw Problem{"stuck"};
+                // The same letters may be cut into other tokens.
+                if (llama_vocab_is_eog(vocab, token) || rest.compare(at, pieces[token].size(), pieces[token]) != 0) break;
+            }
+            guide.feed(state, pieces[more[agreed]]);
+            text += pieces[more[agreed]];
+            at += pieces[more[agreed]].size();
+        }
+        if (agreed == usable) {
+            llama_memory_seq_rm(memory, 1, -1, -1);
+            return agreed;
+        }
+        llama_memory_seq_rm(memory, 0, -1, -1);
+        llama_memory_seq_cp(memory, 1, 0, -1, -1);
+        llama_memory_seq_rm(memory, 1, -1, -1);
+        position = before;
+        all.resize(next.size() + agreed);
+        process(all);
+        return agreed;
     }
 
     // Put the model right behind the instruction. It is read once and remembered.
@@ -264,8 +336,8 @@ class Writer {
         if (!state.empty()) saved[fixed] = std::move(state);
     }
 
-    const float * scores() {
-        const float * logits = llama_get_logits_ith(ctx, -1);
+    const float * scores(int32_t place = -1) {
+        const float * logits = llama_get_logits_ith(ctx, place);
         if (!logits) throw Problem{"compute"};
         if (!(logits[0] == logits[0])) throw Problem{"broken"};  // Not a number: a broken driver.
         return logits;
@@ -277,8 +349,10 @@ class Writer {
     }
 
     // The most likely token that the rules allow.
-    llama_token pick(const Guide & guide, const State & state, float skip) {
-        const float * logits = scores();
+    llama_token pick(const Guide & guide, const State & state, float skip, const float * logits) {
+        llama_token top = (llama_token) (std::max_element(logits, logits + pieces.size()) - logits);
+        State first = state;  // Most of the time the rules allow the best one, and nothing has to be sorted.
+        if (skip <= 0 && !pieces[top].empty() && !llama_vocab_is_eog(vocab, top) && guide.feed(first, pieces[top])) return top;
         order.resize(pieces.size());
         for (size_t t = 0; t < pieces.size(); t++) order[t] = {logits[t], (llama_token) t};
         auto higher = [](const auto & a, const auto & b) { return a.first > b.first; };

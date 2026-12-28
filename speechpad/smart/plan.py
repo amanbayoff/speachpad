@@ -234,6 +234,7 @@ class Plan:
         """Return what the engine gets together with the text."""
         count = len(self.words)
         rules = {"keep": style != REWRITE, "words": self.words, "new_lines": self.new_lines, "dash": self.dashes}
+        rules["marks"] = {str(i): mark for i, mark in self.marks.items()}  # The engine guesses with them.
         if style == MARKS:
             # An exclamation mark cannot be told from the words, and it makes an address of a subject.
             return rules | {"lines": False, "stop": list(range(count)), "calls": self.letter}

@@ -26,6 +26,7 @@ PART_WORDS = (
 )
 MAX_WORDS = 3000
 CONTEXT = 4096
+GUESS = {prompts.KEEP: 16, prompts.MARKS: 6}  # So many words are computed at once, see formatter/main.cpp.
 SKIP = 2.5  # How much the style "rewrite" prefers to leave a spare word out.
 LOAD_SECONDS = 90
 ANSWER_SECONDS = 5  # The process has this much longer than its own limit before it counts as hanging.
@@ -216,6 +217,7 @@ class Writer:
                 "text": text,
                 "after": prompts.AFTER,
                 "rules": part.rules(style),
+                "guess": GUESS.get(style, 0),
                 "skip": SKIP if style == prompts.REWRITE else 0,
                 "max_tokens": min(CONTEXT // 2, 200 + 12 * len(part.words)),
                 "seconds": seconds,

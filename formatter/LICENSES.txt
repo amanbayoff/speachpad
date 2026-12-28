@@ -51,7 +51,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 3. The language model Qwen3.5-2B of Alibaba Cloud, https://huggingface.co/Qwen/Qwen3.5-2B, in the GGUF form Q4_K_M made by
-Unsloth, https://huggingface.co/unsloth/Qwen3.5-2B-GGUF. It is not changed.
+Unsloth, https://huggingface.co/unsloth/Qwen3.5-2B-GGUF. Changed for
+SpeechPad: entries of the vocabulary that its languages do not need are left out (scripts/make_format_model.py).
 
 
                                  Apache License

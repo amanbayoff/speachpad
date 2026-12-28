@@ -108,7 +108,7 @@ def main() -> None:
     parser.add_argument("program", type=Path)
     parser.add_argument("model", type=Path)
     parser.add_argument("--part", default="test")
-    parser.add_argument("--style", default="keep,rewrite")
+    parser.add_argument("--style", default="keep")
     parser.add_argument("--ids", default="")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--save", type=Path)

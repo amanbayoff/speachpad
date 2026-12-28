@@ -5,7 +5,7 @@ name: format
 on:
   push:
     branches: ["claude/**", main]
-    paths: [".github/workflows/format.yml", "formatter/**"]
+    paths: [".github/workflows/format.yml", "formatter/**", scripts/make_format_model.py]
 permissions:
   contents: write
 concurrency:
@@ -19,6 +19,8 @@ env:
   LLAMA_SHA256: 0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f
   VULKAN: 1.4.357.0
   MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf
+  MODEL: format-qwen3.5-2b-1.gguf
+  MODEL_SHA256: b422670eb338ddcf188c351470c5aac70a1299ef46b9b401a7b44be6c9bc1ea4
   SUBJECT: ${{ github.event.head_commit.message }}
 jobs:
   windows:
@@ -73,7 +75,11 @@ jobs:
       - name: Test on the processor
         run: |
           pip install -q pyside6-essentials psutil
-          curl.exe -sSfL -o model.gguf $env:MODEL_URL
+          curl.exe -sSfL -o whole.gguf $env:MODEL_URL
+          pip install -q ./src/vendor/llama.cpp/gguf-py
+          python scripts/make_format_model.py whole.gguf model.gguf
+          if ((Get-FileHash model.gguf).Hash -ne $env:MODEL_SHA256) { throw "Another model" }
+          Remove-Item whole.gguf
           "MODEL {0} {1}" -f (Get-Item model.gguf).Length, (Get-FileHash model.gguf).Hash.ToLower()
           $env:PATH = "C:\Windows\System32"  # Nothing of the developer tools may help it.
           # A folder with letters of another alphabet, like the name of a person in Windows.
@@ -81,6 +87,9 @@ jobs:
           Copy-Item pack/* "проба ўзбек"; Move-Item model.gguf "проба ўзбек/model.gguf"
           & ".\проба ўзбек\speechpad-format.exe" --devices
           & "$env:pythonLocation\python.exe" scripts/format_bench.py "проба ўзбек/speechpad-format.exe" "проба ўзбек/model.gguf" --part dev --ids uz-01,uz-04,kk-02,ru-01
+          if ($LASTEXITCODE) { exit 1 }
+          # A longer text in each language, for the speed.
+          & "$env:pythonLocation\python.exe" scripts/format_bench.py "проба ўзбек/speechpad-format.exe" "проба ўзбек/model.gguf" --part final --ids uz-38,kk-38,ru-38
           if ($LASTEXITCODE) { exit 1 }
           Move-Item "проба ўзбек/model.gguf" model.gguf
       - name: Test on a software video card
@@ -94,8 +103,8 @@ jobs:
         if: contains(github.event.head_commit.message, '[publish engine]')
         run: |
           $have = gh release view models-v1 --json assets --jq '.assets[].name'
-          Rename-Item model.gguf Qwen3.5-2B-Q4_K_M.gguf
-          foreach ($file in "speechpad-format-win-x64-$env:NUMBER.zip", "Qwen3.5-2B-Q4_K_M.gguf") {
+          Rename-Item model.gguf $env:MODEL
+          foreach ($file in "speechpad-format-win-x64-$env:NUMBER.zip", $env:MODEL) {
             if ($have -contains $file) { "$file is there already"; continue }
             gh release upload models-v1 $file
             if ($LASTEXITCODE) { exit 1 }
