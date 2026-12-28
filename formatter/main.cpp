@@ -216,6 +216,7 @@ class Writer {
         out.lists = r.value("lists", true);
         out.bold = r.value("bold", false);
         out.lines = r.value("lines", true);
+        out.calls = r.value("calls", true);
         return out;
     }
 

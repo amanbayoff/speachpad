@@ -78,7 +78,7 @@ struct Rules {
     // Where a sentence, an item of a list and a line before a list may end: before these words. The person's own
     // punctuation says that, so the model cannot tear a sentence apart. Without it every place is open.
     std::vector<char> stop, item, colon, dash;
-    bool title = false, lists = true, bold = false, lines = true;
+    bool title = false, lists = true, bold = false, lines = true, calls = true;
     size_t max_title = 7, max_title_letters = 60, max_bold = 6;
 
     void prepare() {
@@ -309,6 +309,7 @@ class Guide {
         }
         if (c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == 0x2026) {
             if (s.place != State::WORD || s.mark) return false;
+            if (c == '!' && !rules.calls) return false;
             if (c == ':' && s.in_item) return false;
             if (c == ':' && !before_list(s)) return false;
             if (s.in_bold && c != ':') return false;

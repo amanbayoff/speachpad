@@ -1,6 +1,6 @@
 # Made-up dictations for scripts/format_bench.py: "@ id | language | part | kind | what must stay". Parts: "dev" texts tuned the
 # prompts and the rules, "test" texts compared the models, "check" texts found more mistakes of the rules. The "final"
-# texts were written after the last change and gave the final marks of the chosen model.
+# texts gave the last marks, see README.md. They have been read since, so the next marks need new texts.
 
 @ uz-01 | uz | dev | loyiha | yangi; oflayn; ham
 Bugun men yangi loyiha ustida ishlashni boshladim bu loyiha orqali foydalanuvchilar o'z ovozlarini matnga aylantirishlari mumkin bo'ladi dastur oflayn rejimda ham ishlaydi va bir nechta tillarni qo'llab quvvatlaydi kelajakda unga yana yangi imkoniyatlar qo'shishni rejalashtiryapman

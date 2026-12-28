@@ -235,7 +235,8 @@ class Plan:
         count = len(self.words)
         rules = {"keep": style != REWRITE, "words": self.words, "new_lines": self.new_lines, "dash": self.dashes}
         if style == MARKS:
-            return rules | {"lines": False, "stop": list(range(count))}
+            # An exclamation mark cannot be told from the words, and it makes an address of a subject.
+            return rules | {"lines": False, "stop": list(range(count)), "calls": self.letter}
         stop, item, colon = self._places()
         rules |= {"stop": stop, "item": item, "colon": colon, "title": self.titled}
         if style == REWRITE:

@@ -119,4 +119,6 @@ Kam bo'lsa, xato atrofini och. `PICTURE <nom> <base64>` qatorlari ekran suratlar
 
 ## Hali sinalmagan
 
+**1.5.5 (aqlli formatlash) reliz qilinmagan**: "Qayta yozish" sifati talabdan past, holati va urinishlar `tests/format/README.md` da.
+
 aqlli formatlash haqiqiy videokartada (faqat dasturiy Vulkan, lavapipe bilan sinalgan; `engine.py` dagi `MODEL_VRAM` taxminiy) va Word'da (HTML buferda tekshirilgan), NVIDIA videokarta (tezlik, VRAM; `gpu.py` dagi `REQUIRED_VRAM` taxminiy), haqiqiy mikrofon (fon dasturining WASAPI yozuvi faqat bir martalik VB-CABLE bilan sinalgan), uyg'otish so'zi haqiqiy ovozda (faqat sintez ovozi bilan sinalgan), haqiqiy ovoz kartasida ovozni pasaytirish va fayl tinglash (CI'da faqat bir martalik VB-CABLE virtual kartasi bilan o'tgan, `tests/test_windows.py`; Scream drayveri osilib qoladi), haqiqiy Ollama va OpenAI, Windows 11 ning o'zi, foydalanuvchining o'z ovozi, haqiqiy 2 GB RAM'li kompyuter va sekin HDD (faqat dvigatelning ish xotirasi 450 MB ga cheklab sinalgan: `windows_test.py soak`, `SOAK_LIMIT_MIB`). Diarizatsiya (kim gapirgani) qo'shilmagan: uz/kk uchun tekshirilgan tayyor ONNX paket yo'q. Sinalgach, shu bo'limni yangila.
