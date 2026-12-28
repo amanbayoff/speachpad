@@ -861,6 +861,7 @@ def smart() -> None:
         """Dictate. The sound of the test lasts longer than the recording."""
         speak.before, speak.count = target.text(), started()
         target.click()
+        target.field.mark_set("insert", "end")  # The click lands in the middle of what is there already.
         hotkey(key)
         target.until(lambda: False, SMART_SECONDS)
         hotkey(key)

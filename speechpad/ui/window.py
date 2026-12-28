@@ -98,7 +98,7 @@ class MainWindow(Framed, QMainWindow):
         rows.addLayout(layout, 1)
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(266)
+        side.setFixedWidth(278)
         around = QVBoxLayout(side)
         around.setContentsMargins(0, 0, 0, 0)
         self.menu = QScrollArea(widgetResizable=True)  # A low window shows a part of the entries.
