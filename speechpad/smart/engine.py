@@ -132,7 +132,7 @@ class Writer:
         self._answers: queue.SimpleQueue = queue.SimpleQueue()
         self._ids = itertools.count(1)
         started = time.monotonic()
-        command = [*_command(program), "--model", str(model), "--device", device.id]
+        command = [*_command(program), "--model", str(model.absolute()), "--device", device.id]
         command += ["--threads", str(threads()), "--context", str(CONTEXT)]
         try:
             self._process = subprocess.Popen(

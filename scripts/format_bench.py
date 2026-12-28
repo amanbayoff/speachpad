@@ -1,7 +1,7 @@
 """Measures the offline formatting with the made-up dictations of tests/format/corpus.txt.
 
     python scripts/format_bench.py <speechpad-format> <model.gguf> [--part test] [--style keep,rewrite] [--ids uz-01,ru-02]
-        [--device cpu] [--save folder]
+        [--device cpu] [--save folder] [--patience 1]
 
 What a program can check is checked here: words, numbers, names, negations, language, alphabet, time and memory. Whether
 a text reads better has to be judged by a person: `--save` writes every text next to its result.
@@ -112,7 +112,12 @@ def main() -> None:
     parser.add_argument("--ids", default="")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--save", type=Path)
+    parser.add_argument("--patience", type=float, default=1, help="for a software video card: more time than people get")
     options = parser.parse_args()
+    options.program = options.program.absolute()
+    limit, load, answer = engine.time_limit, engine.LOAD_SECONDS, engine.ANSWER_SECONDS
+    engine.time_limit = lambda words: limit(words) * options.patience
+    engine.LOAD_SECONDS, engine.ANSWER_SECONDS = load * options.patience, answer * options.patience
     device = CPU
     if options.device != "cpu":
         device = next(d for d in engine.devices(options.program) if d.id == options.device)

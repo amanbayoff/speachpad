@@ -76,9 +76,13 @@ jobs:
           curl.exe -sSfL -o model.gguf $env:MODEL_URL
           "MODEL {0} {1}" -f (Get-Item model.gguf).Length, (Get-FileHash model.gguf).Hash.ToLower()
           $env:PATH = "C:\Windows\System32"  # Nothing of the developer tools may help it.
-          & .\pack\speechpad-format.exe --devices
-          & "$env:pythonLocation\python.exe" scripts/format_bench.py pack/speechpad-format.exe model.gguf --part dev --ids uz-01,uz-04,kk-02,ru-01
+          # A folder with letters of another alphabet, like the name of a person in Windows.
+          mkdir "проба ўзбек" | Out-Null
+          Copy-Item pack/* "проба ўзбек"; Move-Item model.gguf "проба ўзбек/model.gguf"
+          & ".\проба ўзбек\speechpad-format.exe" --devices
+          & "$env:pythonLocation\python.exe" scripts/format_bench.py "проба ўзбек/speechpad-format.exe" "проба ўзбек/model.gguf" --part dev --ids uz-01,uz-04,kk-02,ru-01
           if ($LASTEXITCODE) { exit 1 }
+          Move-Item "проба ўзбек/model.gguf" model.gguf
       - name: Test on a software video card
         run: |
           curl.exe -sSfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/mesa3d-25.2.8-release-msvc.7z
@@ -86,7 +90,7 @@ jobs:
           $env:VK_DRIVER_FILES = (Get-ChildItem -Recurse mesa -Filter lvp_icd*.json | ? FullName -match x64 | Select-Object -First 1).FullName
           $env:GGML_VK_VISIBLE_DEVICES = "0"  # The engine passes over software cards by itself.
           & .\pack\speechpad-format.exe --devices
-          python scripts/format_bench.py pack/speechpad-format.exe model.gguf --part dev --ids uz-01,ru-01 --style keep --device Vulkan0
+          python scripts/format_bench.py pack/speechpad-format.exe model.gguf --part dev --ids uz-01,ru-01 --style keep --device Vulkan0 --patience 20
           if ($LASTEXITCODE) { exit 1 }
       - name: Publish
         if: contains(github.event.head_commit.message, '[publish engine]')
