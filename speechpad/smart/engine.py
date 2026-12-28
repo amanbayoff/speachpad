@@ -65,6 +65,11 @@ class Outcome:
     steps: list[dict] = field(default_factory=list)
 
 
+def _command(program: Path) -> list[str]:
+    """How the process is started. The tests put their own there."""
+    return [str(program)]
+
+
 def _quiet() -> dict:
     """Arguments that start a process without a window."""
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
@@ -74,7 +79,7 @@ def devices(program: Path, timeout: float = 20) -> list[Device]:
     """Return the video cards. A driver that crashes or hangs does that in a process of its own: then there is none."""
     try:
         done = subprocess.run(
-            [str(program), "--devices"],
+            [*_command(program), "--devices"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -127,7 +132,7 @@ class Writer:
         self._answers: queue.SimpleQueue = queue.SimpleQueue()
         self._ids = itertools.count(1)
         started = time.monotonic()
-        command = [str(program), "--model", str(model), "--device", device.id]
+        command = [*_command(program), "--model", str(model), "--device", device.id]
         command += ["--threads", str(threads()), "--context", str(CONTEXT)]
         try:
             self._process = subprocess.Popen(

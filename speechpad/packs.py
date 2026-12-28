@@ -245,7 +245,7 @@ def _unpacked_folder(pack: Pack) -> Path:
 
 def _members(pack: Pack) -> list[Path]:
     """Return where the files taken from archives are."""
-    return [_unpacked_folder(pack) / m.rsplit("/", 1)[1] for i in pack.items for m in i.members]
+    return [_unpacked_folder(pack) / m.rsplit("/", 1)[-1] for i in pack.items for m in i.members]
 
 
 FRESH_SECONDS = 5.0  # After that a file somebody else deleted is noticed.
@@ -353,12 +353,12 @@ def _unpack(archive: Path, members: tuple[str, ...], target: Path) -> None:
                 source = tar.extractfile(member)  # Reads the content; links are never followed to the disk.
                 if source is None:
                     raise net.DownloadError(tr("Файл повреждён при загрузке"))
-                with source, (target / member.rsplit("/", 1)[1]).open("wb") as file:
+                with source, (target / member.rsplit("/", 1)[-1]).open("wb") as file:
                     shutil.copyfileobj(source, file, 1 << 20)
         return
     with zipfile.ZipFile(archive) as wheel:
         for member in members:
-            with wheel.open(member) as source, (target / member.rsplit("/", 1)[1]).open("wb") as file:
+            with wheel.open(member) as source, (target / member.rsplit("/", 1)[-1]).open("wb") as file:
                 shutil.copyfileobj(source, file, 1 << 20)
 
 
