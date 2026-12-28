@@ -389,7 +389,10 @@ class HistoryPage(Page):
         other = button(tr("Как сказано"), switch)
         other.setToolTip(tr("Показать обычный текст до форматирования. Кнопка «Копировать» возьмёт то, что показано"))
         time = label(when(datetime.fromisoformat(entry["at"])), "cardTitle")
-        card.add(row(time, None, *([other] if blocks else []), pill), text)
+        busy = entry["id"] in self.app.row_jobs
+        arrange = button(tr("Остановить") if busy else tr("Отформатировать"), lambda: self.app.format_row(entry["id"]))
+        arrange.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
+        card.add(row(time, None, other if blocks else arrange, pill), text)
         word = button(tr("В словарь…"), lambda: teach(self.app, self, entry["id"], text.selectedText()))
         word.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Taking the focus would drop the selection in the text.
         word.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
@@ -400,11 +403,8 @@ class HistoryPage(Page):
         elif path is None:
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
-        busy = entry["id"] in self.app.row_jobs
-        arrange = button(tr("Остановить") if busy else tr("Отформатировать"), lambda: self.app.format_row(entry["id"]))
-        arrange.setToolTip(tr("Знаки, абзацы и списки. Слова не меняются, интернет не нужен"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, word, *([] if blocks else [arrange]), again, None, delete))
+        card.add(row(play, copy, word, again, None, delete))
         if busy:
             card.add(label(tr("Форматируется…"), "muted"))
             again.setEnabled(False)
