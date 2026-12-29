@@ -3,8 +3,9 @@
 Bu ish topshirig'i. Qarorlar foydalanuvchi bilan kelishilgan: qayta so'rama. `CLAUDE.md` qoidalari ham amal qiladi, farqi:
 
 - Reja uchun rozilik berilgan, bosqichlar orasida to'xtamay ishla.
-- Kichik noaniqlikni o'zing hal qil va "Qarorlar" bo'limiga yoz.
-- **Reliz chiqarma, `main` ga qo'shma, PR ochma.** Ish sinovdan o'tgan installer havolasi bilan tugaydi.
+- Hamma qarorni o'zing qabul qil: eng yaxshi variantni tanla, sababini "Qarorlar" bo'limiga bir qatorda yoz, foydalanuvchini kutma.
+- **1.6.0 uchun reliz va `main` ga qo'shish ruxsati oldindan berilgan**, foydalanuvchi sinovini kutmaysan. Sharti: 8-bo'limdagi hamma
+  sinov va oxirgi commit'ning Windows build'i to'liq yashil. Tartibi 11-bo'limda. Ruxsat keyingi versiyalarga o'tmaydi. PR ochma.
 
 ## 1. Maqsad
 
@@ -139,7 +140,7 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 1. Avval kodni o'qi, keyin A → B → C → D. Har qismdan keyin mahalliy testlar, commit, push, build natijasi. Yiqilgan build ustiga keyingi qismni qurma.
 2. Build uzoq davom etadi: fonda kut, kutish paytida keyingi qismni tayyorla. Logni `CLAUDE.md` dagi filtr bilan o'qi.
 3. Har qism tugaganda pastdagi ro'yxatni belgila va shu faylni commit qil: sessiya uzilsa, ish shu yerdan davom etadi.
-4. Bitta xato 3 urinishda tuzalmasa, o'sha joyni to'xtat, sababini yoz va foydalanuvchiga ayt.
+4. Bitta xato 3 urinishda tuzalmasa, o'sha joyni to'xtat, sababini yoz. Rejadagi band bajarilmay qolsa, reliz chiqarma.
 5. API kalit so'rama. Haqiqiy servisda sinalmaganini ochiq yoz.
 
 ### Holat
@@ -149,10 +150,22 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 - [ ] D. Ichki model o'lchandi, natijasi qo'llandi
 - [ ] Hujjat, tarjimalar, versiya 1.6.0
 - [ ] Oxirgi commit'ning Windows build'i to'liq yashil
+- [ ] Reliz chiqdi va tekshirildi
+- [ ] `main` ga qo'shildi
 
 ### Qarorlar
 (ish davomida to'ldiriladi)
 
-## 11. Yakuniy hisobot
+## 11. Reliz va `main`
 
-O'zbekcha, qisqa: yig'ish sahifasi havolasi (`SpeechPad-setup`), nima o'zgardi, nima sinaldi va nima sinalmadi, foydalanuvchi uchun sinash ro'yxati (Word, brauzer, Telegram, haqiqiy servis), D qismi natijasi, qabul qilingan qarorlar.
+1. Relizdan oldin butun o'zgarishni (`git diff origin/main`) bir marta tanqidiy o'qib chiq: ma'lumot yo'qolishi, kalit yoki matn sizib chiqishi, eski sozlama buzilishi. Topilganini tuzat, sinovlarni qayta o'tkaz.
+2. Shartlar: "Holat" dagi oldingi hamma band belgilangan, oxirgi kod commit'ining build'i to'liq yashil, `packaging/tested.md` da faqat haqiqatan sinalgani yozilgan va haqiqiy servis, Word, brauzer, Telegram'da sinalmagani aytilgan.
+3. Birinchi qatori `Release v1.6.0` bo'lgan commit'ni ishchi branchga push qil. Workflow relizni va tegni o'zi yaratadi, tegni qo'lda yuborma.
+4. Workflow yiqilsa, reliz chiqmaydi: sababini tuzat va qayta push qil. Relizni qo'lda yaratma, testni chetlab o'tma.
+5. Tekshir: `releases/latest` 1.6.0 ni ko'rsatadi, `releases/latest/download/manifest.json` da 1.6.0 va undagi hamma havola ochiladi, uchta installer variantining fayllari joyida. `models-v1` va `update-files` prerelizligicha qolgan.
+6. `git merge --no-ff` bilan `Merge v1.6.0: …` xabarli commit qilib `main` ga push qil. Oxirgi commit `Release v…` bo'lib qolmasin. `main` dagi build ham yashil bo'lsin. `main` oldinga ketgan bo'lsa, avval uni branchga qo'sh va qayta sina. Force-push qilma.
+7. Chiqqan relizning o'zi buzuq bo'lsa (ochilmaydi, yangilanmaydi, ma'lumot yo'qotadi), uni o'chirma: tuzatib, xuddi shu shartlar bilan 1.6.1 chiqar. Boshqa kichik kamchilik uchun yangi versiya chiqarma, hisobotga yoz.
+
+## 12. Yakuniy hisobot
+
+O'zbekcha, qisqa: reliz havolasi, nima o'zgardi, nima sinaldi va nima sinalmadi, foydalanuvchi uchun sinash ro'yxati (Word, brauzer, Telegram, haqiqiy servis), D qismi natijasi, qabul qilingan qarorlar.
