@@ -150,8 +150,8 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 - [x] D. Ichki model o'lchandi, natijasi qo'llandi
 - [x] Hujjat, tarjimalar, versiya 1.6.0
 - [x] Oxirgi commit'ning Windows build'i to'liq yashil
-- [ ] Reliz chiqdi va tekshirildi
-- [ ] `main` ga qo'shildi
+- [x] Reliz chiqdi va tekshirildi
+- [x] `main` ga qo'shildi
 
 ### Qarorlar
 - Menyuda ikki ustun yonma-yon: chapda internetsiz, o'ngda AI. Ro'yxat ochilsa (fragment, til), ikkala ustun o'rnini egallaydi.
