@@ -31,7 +31,11 @@ MOST = 200_000  # Characters.
 MOST_SELECTED = 1000  # A longer text is not selected again: that needs a key press for every character.
 _WAIT = object()  # The next step comes when the formatter has answered.
 
-_TABLE = re.compile(r'value="(?:Biff\d*|XML Spreadsheet|Csv|Link Source Descriptor)"', re.I)
+# Only a program for tables has these. "Link Source Descriptor" and the like are not among them: Word adds them to every
+# text that it copies.
+_TABLE = re.compile(r'value="(?:Biff\d*|XML Spreadsheet)"', re.I)
+_COMMENT = re.compile(r"<!--.*?-->|<style\b.*?</style>", re.S)
+_CELL = re.compile(r"<t[dh][\s>]")
 _WEB = 'value="Chromium Web Custom MIME Data Format"'
 _LINE = ('value="MSDEVLineSelect"', 'value="VisualStudioEditorOperationsLineCutCopyClipboardTag"')
 # These copy the whole line when nothing is selected, and most of them do not say so.
@@ -40,6 +44,10 @@ _EDITORS = {
     "idea64", "pycharm64", "webstorm64", "phpstorm64", "clion64", "rider64", "goland64", "rubymine64", "datagrip64",
     "rustrover64", "studio64",
 }  # fmt: skip
+
+
+class Table(str):
+    """The text of cells. Something can be made out of it, but the table itself is never changed."""
 
 
 class Refused(Exception):
@@ -79,6 +87,11 @@ class Place:
     terminal: bool = False
     own: object = None  # A field of our own window: see `ui/own_text.py`.
 
+    @property
+    def table(self) -> bool:
+        """Whether cells are selected: then a result goes only into a window."""
+        return isinstance(self.text, Table)
+
 
 def _whole_line(data: QMimeData, text: str, program: str) -> bool:
     """Whether an editor has copied the line of the cursor because nothing was selected."""
@@ -93,8 +106,19 @@ def _whole_line(data: QMimeData, text: str, program: str) -> bool:
     return program.removesuffix(".exe") in _EDITORS and text.count("\n") == 1 and text.endswith("\n")
 
 
+def _is_table(names: list[str], text: str, page: str) -> bool:
+    if any(_TABLE.search(name) for name in names) or "google-sheets" in page:
+        return True
+    if "<table" not in page or not ("\t" in text or "\n" in text.strip()):
+        return False
+    return len(_CELL.findall(_COMMENT.sub("", page))) > 1  # One cell is only the frame around a text.
+
+
 def text_of(data: QMimeData, program: str = "") -> str:
-    """Return the selected text out of what a program has copied. Raises `Refused` for everything else."""
+    """Return the selected text out of what a program has copied: a `Table` when it comes from cells.
+
+    Raises `Refused` for everything else.
+    """
     names = data.formats()
     plain = any(name.startswith("text/plain") for name in names)
     if any(url.isLocalFile() for url in data.urls()) or not plain and (names or data.hasImage()):
@@ -103,12 +127,9 @@ def text_of(data: QMimeData, program: str = "") -> str:
     if not text.strip() or _whole_line(data, text, program):
         raise _nothing()
     page = data.html().lower() if data.hasHtml() else ""
-    cells = "<table" in page and ("\t" in text or "\n" in text.strip())
-    if any(_TABLE.search(name) for name in names) or "google-sheets" in page or cells:
-        raise Refused(tr("Это таблица: её текст не изменяется"))
     if len(text) > MOST:
         raise Refused(tr("Выделенный текст слишком длинный. Выделите его по частям."))
-    return text
+    return Table(text) if _is_table(names, text, page) else text
 
 
 class Selection(QObject):
@@ -233,6 +254,9 @@ class Selection(QObject):
             yield from self._format(text)
             return
         new = self._new(action, text)
+        if isinstance(text, Table):
+            self._show(action, new, [])
+            return
         self._paste(new)
         if action == CASE and self._focus and not self._own and len(new) <= MOST_SELECTED:
             yield from self._select_again(new)
@@ -242,6 +266,13 @@ class Selection(QObject):
         if new == text:
             raise Refused(tr("В этом тексте нечего менять"))
         return new
+
+    def _show(self, action: str, text: str, blocks: list) -> None:
+        """The result of a table: the person copies it."""
+        title = {FORMAT: tr("Отформатировать"), ALPHABET: tr("Сменить алфавит"), CASE: tr("Сменить регистр")}[action]
+        self._app.text_shown.emit(
+            title, tr("Выделена таблица: она не изменена, а результат здесь."), text, blocks, True
+        )
 
     def _need_model(self) -> None:
         if not service.ready():
@@ -300,13 +331,16 @@ class Selection(QObject):
             yield from self._format(place.text)
             return
         new = self._new(action, place.text)
+        if place.table:
+            self._show(action, new, [])
+            return
         yield from self._exchange(place.text, new, [], back=True)
         if action == CASE and self._focus and not self._own and len(new) <= MOST_SELECTED:
             yield from self._select_again(new)
 
     def _put(self, place: Place, text: str, blocks: list):
         self._enter(place)
-        if place.text:
+        if place.text and not place.table:
             yield from self._exchange(place.text, text, blocks, back=True)
             return
         try:
@@ -449,4 +483,7 @@ class Selection(QObject):
             raise Refused(tr("Текст уже в порядке"))
         start = text.index(core)
         plain = text[:start] + body + text[start + len(core) :]
+        if isinstance(text, Table):
+            self._show(FORMAT, plain, blocks)
+            return
         yield from self._exchange(text, plain, blocks)

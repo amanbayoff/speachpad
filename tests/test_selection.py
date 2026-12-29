@@ -244,8 +244,8 @@ def files():
 
 
 def table():
-    data = mime("1\n2")
-    data.setHtml("<table><tr><td>1</td></tr><tr><td>2</td></tr></table>")
+    data = mime("bir\nikki")
+    data.setHtml("<table><tr><td>bir</td></tr><tr><td>ikki</td></tr></table>")
     return data
 
 
@@ -254,8 +254,6 @@ def table():
     [
         (files, "explorer.exe", "не текст"),
         (lambda: mime(**{"image/png": b"png"}), "mspaint.exe", "не текст"),
-        (lambda: mime("Салом", **{windows("Biff12"): b"x"}), "excel.exe", "таблица"),
-        (table, "winword.exe", "таблица"),
         (lambda: mime("Салом\n", **{WEB: line_copied(True)}), "code.exe", "выделите"),
         (lambda: mime("Салом", **{windows("MSDEVLineSelect"): b"x"}), "notepad++.exe", "выделите"),
         (lambda: mime("Салом\n"), "sublime_text.exe", "выделите"),
@@ -268,6 +266,74 @@ def test_what_is_not_a_selected_text_stays(app, qt, program, data, name, notice)
     run(app, qt, "alphabet")
     assert notice in app.notices[-1]
     assert not program.pasted and clipboard() == "mine"
+
+
+WORD = (
+    "<html xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta name=Generator content='Microsoft Word 15'>"
+    "<!--[if gte mso 10]><style> table.MsoNormalTable {mso-style-name:'Table'} </style>"
+    "<table><tr><td>1</td><td>2</td></tr></table><![endif]--></head>"
+    "<body><!--StartFragment--><p class=MsoNormal>{}</p><!--EndFragment--></body></html>"
+)
+OF_WORD = ("Rich Text Format", "Embed Source", "Object Descriptor", "Link Source", "Link Source Descriptor",
+           "ObjectLink", "OwnerLink", "HyperlinkWordBkmk")  # fmt: skip
+
+
+def from_word(text):
+    """What Word puts into the clipboard together with an ordinary text."""
+    data = mime(text, **{windows(name): b"x" for name in OF_WORD})
+    data.setHtml(WORD.replace("{}", "</p><p class=MsoNormal>".join(text.split("\n"))))
+    return data
+
+
+@pytest.mark.parametrize("text", ["Салом дунё", "Салом\nдунё\n", "Салом\tдунё"])
+def test_an_ordinary_text_of_word_is_no_table(app, qt, program, text):  # noqa: F811
+    """Until 1.6.0 "Link Source Descriptor" counted as a table, but Word adds it to every text."""
+    program.selected, program.name = from_word(text), "winword.exe"
+    run(app, qt, "alphabet")
+    assert program.pasted[-1][0] == other_alphabet(text, "old") and clipboard() == "mine"
+    program.selected = from_word(text)
+    run(app, qt, "case")
+    assert program.pasted[-1][0] == next_case(text)
+    assert not app.notices
+
+
+def test_a_text_of_word_is_formatted(app, qt, program):  # noqa: F811
+    program.selected, program.name = from_word(LONG), "winword.exe"
+    run(app, qt, "format")
+    answer(app, "Bugun bozorga bordim.", "Uyga qaytdim.")
+    until(qt, lambda: not app.selection.busy)
+    assert program.pasted and not app.notices
+
+
+def of_sheets():
+    data = mime("Салом\tдунё")
+    data.setHtml('<google-sheets-html-origin><table data-sheets-root="1"><td>Салом<td>дунё</table>')
+    return data
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        table,
+        of_sheets,
+        lambda: mime("Салом", **{windows("Biff12"): b"x"}),
+        lambda: mime("Салом", **{windows("XML Spreadsheet"): b"x"}),
+    ],
+)
+def test_a_table_is_never_changed_but_the_result_is_shown(app, qt, program, data):  # noqa: F811
+    shown = []
+    app.text_shown.connect(lambda *what: shown.append(what))
+    program.selected = data()
+    text = program.selected.text()
+    run(app, qt, "case")
+    assert not program.pasted and clipboard() == "mine"
+    assert shown[-1][2] == next_case(text) and "таблица" in shown[-1][1] and shown[-1][4]
+
+
+def test_a_frame_around_a_text_is_no_table():
+    data = mime("bir\nikki")
+    data.setHtml("<table><tr><td>bir<br>ikki</td></tr></table>")
+    assert not isinstance(selection.text_of(data), selection.Table)
 
 
 def test_a_whole_line_that_is_selected_in_an_editor(app, qt, program):  # noqa: F811

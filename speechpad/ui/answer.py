@@ -66,7 +66,7 @@ class Speech:
 
     def __init__(self, app, field: QPlainTextEdit, told):
         self.app, self.field, self._told = app, field, told
-        self.recording = False
+        self.recording = self.gone = False
 
     def toggle(self) -> None:
         """Start or stop. Another recording is not disturbed."""
@@ -80,6 +80,8 @@ class Speech:
     def heard(self, text: str, note: str) -> None:
         """Write what was said at the cursor. The person sees it before anything is sent."""
         self.recording = False
+        if self.gone:  # The person has closed the window and does not want the text.
+            return
         if text:
             before = self.field.toPlainText()[: self.field.textCursor().selectionStart()]
             self.field.insertPlainText((" " if before and not before[-1].isspace() else "") + text)
@@ -87,6 +89,7 @@ class Speech:
 
     def forget(self) -> None:
         """The field goes away."""
+        self.gone = True
         self._told = lambda note: None
         if self.recording and self.app.recording:
             self.app.cancel_recording()
@@ -102,6 +105,7 @@ class AnswerWindow(Dialog):
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
         self.setMinimumWidth(WIDTH)
         self._work = None  # The work whose answer is in the field.
+        self._ended = False
         self.title, self.service = label("", "subtitle"), label("", "onlineTitle")
         self.source = label("", "muted", wrap=True)
         self.body.addWidget(self.title)
@@ -189,7 +193,7 @@ class AnswerWindow(Dialog):
             WRITE: self.order,
             CHOOSE: self.choice,
             WAIT: self.cancel,
-            READY: self.copy if self.talk.source else self.use,
+            READY: self.copy if self.use.isHidden() else self.use,
             PROBLEM: self.again,
         }
         target[state].setFocus()
@@ -237,7 +241,7 @@ class AnswerWindow(Dialog):
             self.answer.setPlainText(talk.result)
         self.answer.setVisible(ready)
         self.use.setText(tr("Заменить") if talk.text else tr("Вставить"))
-        self.use.setVisible(ready and not talk.source)
+        self.use.setVisible(ready and not talk.source and not talk.place.table)
         self.copy.setVisible(ready)
         self.save.setVisible(ready and bool(talk.source))
         self.again.setVisible(state in (READY, PROBLEM))
@@ -253,6 +257,8 @@ class AnswerWindow(Dialog):
         self.keep.setVisible(there and self.talk.task.action == tasks.ASK)
 
     def _speech_state(self) -> None:
+        if self._ended:  # Windows tells about the lost focus only when the window is hidden already.
+            return
         self.app.assist.hears = self._hear if self.isActiveWindow() and self.order.isVisible() else None
         if not self.app.dictating:  # For example because the microphone did not open.
             self.speech.recording = False
@@ -350,10 +356,64 @@ class AnswerWindow(Dialog):
         return self.speech.heard
 
     def finish(self) -> None:
-        """Close it for good."""
+        """Close it for good. From here on it must never ask for a dictation again: it is deleted soon."""
+        self._ended = True
         self.app.assist.hears = None
         self.speech.forget()
         self.talk.changed.disconnect(self.refresh)
         self.app.status_changed.disconnect(self._speech_state)
         self.hide()
         self.deleteLater()
+
+
+class TextWindow(Dialog):
+    """A finished text that must not go into another program: the person can read, correct and copy it."""
+
+    def __init__(self, app, title: str, note: str, text: str, blocks: list):
+        super().__init__(None, tr("SpeechPad: готовый текст"), resizable=True)
+        self.app, self._text, self._blocks = app, text, blocks
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        self.setMinimumWidth(WIDTH)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # The person is typing or speaking elsewhere.
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.body.addWidget(label(title, "subtitle", wrap=True))
+        self.body.addWidget(label(note, "muted", wrap=True))
+        self.text = QPlainTextEdit(tabChangesFocus=True)
+        self.text.setAccessibleName(tr("Готовый текст"))
+        self.text.setPlainText(text)
+        self.text.setMinimumHeight(190)
+        self.body.addWidget(self.text, 1)
+        self.copy = button(tr("Копировать"), self._copy, primary=True)
+        self.leave = button(tr("Закрыть"), self.close)
+        self.leave.setAutoDefault(False)
+        self.body.addLayout(row(self.copy, None, self.leave))
+        app.windows_with_text += 1
+        self._counted = True
+
+    def present(self, active: bool = False) -> None:
+        """Show it in the middle of the screen where the person works."""
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not active)
+        self.adjustSize()
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        self.move(area.center() - self.rect().center())
+        self.show()
+        self.raise_()
+        if active:
+            if sys.platform == "win32":
+                desktop.bring(int(self.winId()))
+            self.activateWindow()
+            self.copy.setFocus()
+
+    def _copy(self) -> None:
+        text = self.text.toPlainText()
+        self.app.copy(text, self._blocks if text == self._text else [])
+        self.app.notice.emit(tr("Текст скопирован"), "info")
+
+    def done(self, result: int) -> None:
+        """Also after Esc and the cross."""
+        if self._counted:
+            self._counted = False
+            self.app.windows_with_text -= 1
+            self.app.used()
+        super().done(result)

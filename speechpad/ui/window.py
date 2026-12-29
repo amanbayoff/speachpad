@@ -25,7 +25,7 @@ from speechpad import APP_NAME, packs
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.ui import own_text, theme
 from speechpad.ui.ai_page import AiPage
-from speechpad.ui.answer import AnswerWindow
+from speechpad.ui.answer import AnswerWindow, TextWindow
 from speechpad.ui.dialogs import NewsDialog, UpdateDialog, teach_new
 from speechpad.ui.files_page import FilesPage
 from speechpad.ui.frame import Dialog, Framed
@@ -524,7 +524,7 @@ class Floating(Overlay):
         write(self.text, text)
         self._tick()
         self.stop.setVisible(state == "recording")
-        self.cancel.setVisible(state in ("recording", "formatting"))
+        self.cancel.setVisible(state in ("recording", "working", "formatting", "correcting"))
         self._show_preview(self.app.preview)
         if not self.isVisible():
             if not self.moved:
@@ -642,6 +642,8 @@ class Interface:
         app.assist.talking.connect(self._talk)
         app.assist.silent.connect(self._silent)
         self.answers: dict = {}  # The windows of the tasks for an AI service.
+        app.text_shown.connect(self._show_text)
+        self.texts: list[TextWindow] = []
         app.selection.own_text = own_text.find
         app.successor.ready.connect(self._successor_ready)
         self.about_to_rest = lambda: None
@@ -696,6 +698,12 @@ class Interface:
 
     def _silent(self, talk) -> None:
         self.answers.pop(talk).finish()
+
+    def _show_text(self, title: str, note: str, text: str, blocks: list, active: bool) -> None:
+        window = TextWindow(self.app, title, note, text, blocks)
+        self.texts.append(window)  # Python would delete it at once.
+        window.finished.connect(lambda _: self.texts.remove(window))
+        window.present(active)
 
     def _teach(self, word: str) -> None:
         if QApplication.activeModalWidget() is None:

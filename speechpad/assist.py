@@ -125,13 +125,13 @@ class Assist(QObject):
         if action.text:
             return bool(text) and (action.id != "text.word" or len(text.split()) <= MOST_WORDS and len(text) <= 100)
         if action.id == "talk.paste":
-            return bool(app.last.text or app.history.search(limit=1))
+            return bool(app.last.text or app.history.search(limit=1, filled=True))
         if action.id == "talk.undo":
             return app.can_undo
         if action.id == "insert.snippets":
             return bool(app.settings["snippets"])
         if action.id == "insert.recent":
-            return bool(app.history.search(limit=1))
+            return bool(app.history.search(limit=1, filled=True))
         return True
 
     def wish(self, text: str) -> Row | None:
@@ -146,7 +146,7 @@ class Assist(QObject):
             found = self._app.settings["snippets"]
             return [Row(name, short(s["phrase"]), "command", short(s["text"]), value=s["text"]) for s in found]
         if name == "insert.recent":
-            found = self._app.history.search(limit=RECENT)
+            found = self._app.history.search(limit=RECENT, filled=True)
             return [Row(name, short(r["text"]), "clock", value=(r["text"], blocks_of(r))) for r in found]
         if name in (tasks.TRANSLATE, tasks.SPEAK):
             last, chosen = self._app.settings["ai_language_last"], self._app.settings["ai_languages"]
@@ -306,6 +306,8 @@ class Assist(QObject):
             self.readings.remove(done)
         done.close()
         self.silent.emit(done)
+        if self.talk is None and not self.readings:
+            self.hears = None  # No window is left that could take a dictation.
         self._app.used()
 
     def end_all(self) -> None:

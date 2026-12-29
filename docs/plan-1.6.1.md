@@ -136,6 +136,13 @@ Raqam bilan tanlash, sevimlilar, sonni so'z bilan yozish, xatga javob, zaxira se
 - [ ] main ga qo'shildi
 
 ### Qarorlar
+- A2 sababi topildi: "Своё задание" oynasi yopilgach ham diktovkani o'ziga olib qolardi (Windows fokus xabarini oyna berkitilganda yuboradi). Keyingi har bir gap o'chirilgan oynaga ketib yo'qolardi, "Распознавание" esa ekranda qolardi. Haqiqiy Windows'da ko'rildi (sinov yig'ishi 52499611975). `_jobs` haqidagi taxmin to'g'ri chiqmadi: navbat bo'sh, faqat ko'rsatkich eskirgan edi.
+- A1: bitta katakli HTML jadval (matn atrofidagi ramka) jadval emas. "Csv" belgisi olib tashlandi: uni oddiy matn dasturlari ham qo'yishi mumkin.
+- A3: qotish belgisi: kimdir matn kutib turganda dvigatel 20 s davomida protsessorni ham, diskni ham ishlatmasa. Yuklanishda 180 s, fayl o'qishda 90 s. Yana bitta bo'lak uchun yuqori chegara: 60 s + kompyuter tezligiga mos vaqt.
+- A3: matnsiz qolgan ovoz tarixda WAV bo'lib turadi (Opus'ni faqat dvigatel yoza oladi). Tarix o'chiq bo'lsa, oxirgi 3 tasi xotirada, dastur ularni deb yopilmaydi.
+- A3: qayta tanilgan matn kursorga qo'yilmaydi, bosh sahifada va tarixda chiqadi.
+- A4: kech kelgan javob oynasi klaviaturani olmaydi: odam boshqa joyda yozayotgan bo'lishi mumkin.
+- A4 sababli eski test talabi o'zgardi: ilgari ikkinchi diktovka SI javobini kutardi, endi darhol qo'yiladi.
 
 ## 10. Yakuniy hisobot
 O'zbekcha, qisqa: reliz havolasi, qotishning asl sababi, nima o'zgardi, nima sinaldi, nima sinalmadi, foydalanuvchi Word'da tekshiradigan 5 ta qadam.

@@ -92,6 +92,31 @@ class LessonBar(QWidget):
         self.setVisible(own)
 
 
+class UnheardBar(QWidget):
+    """Offers a recording that has no text, because the engine did not answer or nobody wanted to wait."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.again = button(tr("Распознать заново"), app.hear_again)
+        self.no = button(tr("Не нужно"), app.drop_unheard)
+        line = row(
+            label(tr("Есть запись без текста: она сохранена, её можно распознать."), wrap=True), self.again, self.no
+        )
+        line.setStretch(0, 1)
+        line.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(line)
+        app.unheard_changed.connect(self.refresh)
+        app.status_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show it only while there is such a recording."""
+        found = self.app.unheard
+        self.setVisible(bool(found))
+        self.again.setEnabled(bool(found) and not self.app.dictating and found[-1].row not in self.app.redoing)
+
+
 class HomePage(Page):
     """The record button and the last result."""
 
@@ -133,7 +158,7 @@ class HomePage(Page):
         self.teach = button(tr("В словарь…"), self._teach)
         self.teach.setToolTip(tr("Выделите неправильно распознанное слово и нажмите сюда"))
         card.add(row(label(tr("Последний результат"), "cardTitle"), None, self.time), self.text)
-        card.add(LessonBar(app, "home"), row(self.copy, self.keep, self.undo, self.teach, None))
+        card.add(LessonBar(app, "home"), UnheardBar(app), row(self.copy, self.keep, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
         self.offer = Card()
         self.offer_error = label("", "error", wrap=True)
@@ -190,6 +215,9 @@ class HomePage(Page):
         elif state == "formatting":
             escape = tr(". Esc — отменить") if app.selection.formatting else tr(". Esc — вставить без форматирования")
             hint = tr("Текст готовится к вставке") + (escape if app.settings["escape_cancels"] else "")
+        elif state in ("working", "correcting") and app.settings["escape_cancels"]:
+            waits = state == "working"
+            hint = tr("Распознавание. Esc — не ждать") if waits else tr("Ждём ответ ИИ. Esc — вставить текст как есть")
         elif state == "missing":
             hint = tr("Сначала загрузите модель распознавания")
         elif hold:
@@ -358,6 +386,7 @@ class HistoryPage(Page):
         rows = [
             (row["at"].replace("T", " "), tr(LANGUAGES.get(row["lang"], row["lang"])), row["text"])
             for row in reversed(self._search(-1))
+            if row["text"]
         ]
         try:
             export.save_history(path, rows, [tr("Дата"), tr("Язык"), tr("Текст")])
@@ -384,7 +413,7 @@ class HistoryPage(Page):
         card = Card()
         card.setProperty("hover", True)
         pill = label(tr(LANGUAGES.get(entry["lang"], entry["lang"])), "pill")
-        text = label(entry["text"], wrap=True)
+        text = label(entry["text"] or tr("Эта запись ещё не распознана"), "" if entry["text"] else "muted", wrap=True)
         text.setTextFormat(Qt.TextFormat.PlainText)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         path = self.app.history.audio_path(entry)
@@ -422,7 +451,12 @@ class HistoryPage(Page):
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
         name = tr("Диктовка {time}", time=time.text())
-        card.add(row(play, copy, word, again, reader(self.app, lambda: entry["text"], lambda: name), None, delete))
+        to_ai = reader(self.app, lambda: entry["text"], lambda: name)
+        card.add(row(play, copy, word, again, to_ai, None, delete))
+        if not entry["text"]:
+            pill.hide()
+            for item in (arrange, copy, word, to_ai):
+                item.setEnabled(False)
         if busy:
             card.add(label(tr("Форматируется…"), "muted"))
             again.setEnabled(False)

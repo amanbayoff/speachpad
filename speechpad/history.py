@@ -3,6 +3,9 @@
 import json
 import logging
 import sqlite3
+import threading
+import wave
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -67,6 +70,42 @@ class History:
         row = (now.isoformat(timespec="seconds"), lang, text, audio.name if audio else None, text.lower())
         return self._db.execute("INSERT INTO history(at, lang, text, audio, low) VALUES(?,?,?,?,?)", row).lastrowid
 
+    def add_unheard(self, samples: bytes) -> tuple[int, threading.Thread]:
+        """Keep a recording that has no text yet. The file appears when it is complete; the thread writes it."""
+        target = self.new_audio_path().with_suffix(".wav")  # The program itself cannot write Opus.
+        now = datetime.now().isoformat(timespec="seconds")
+        values = (now, "", "", target.name, "")
+        row = self._db.execute("INSERT INTO history(at, lang, text, audio, low) VALUES(?,?,?,?,?)", values).lastrowid
+        thread = threading.Thread(target=self._write, args=(target, samples), name="unheard")
+        thread.start()
+        return row, thread
+
+    @staticmethod
+    def _write(target: Path, samples: bytes) -> None:
+        part = target.with_suffix(".part")
+        try:
+            with wave.open(str(part), "wb") as file:
+                file.setparams((1, 2, 16_000, 0, "NONE", ""))
+                file.writeframes(samples)
+            part.replace(target)
+        except OSError:
+            log.exception("The recording was not kept")
+            part.unlink(missing_ok=True)
+
+    def set_audio(self, row_id: int, path: Path) -> None:
+        """The engine has written a recording after all: it is smaller than ours. Without a row nobody needs it."""
+        row = self.get(row_id)
+        if row is None or not path.exists():
+            path.unlink(missing_ok=True)
+            return
+        old = self.audio_path(row)
+        self._db.execute("UPDATE history SET audio = ? WHERE id = ?", (path.name, row_id))
+        if old and old != path:
+            old.unlink(missing_ok=True)
+
+    def _recordings(self) -> Iterator[Path]:
+        return (path for path in self.audio_dir.iterdir() if path.suffix in (".ogg", ".wav", ".part"))
+
     def search(
         self,
         query: str = "",
@@ -74,19 +113,25 @@ class History:
         limit: int = 100,
         until: date | None = None,
         lang: str = "",
+        filled: bool = False,
     ) -> list[sqlite3.Row]:
-        """Return the newest matching rows; the day `until` belongs to them. A negative limit means all."""
+        """Return the newest matching rows; the day `until` belongs to them. A negative limit means all.
+
+        `filled` leaves out the recordings that have no text yet.
+        """
         pattern = "%" + query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         end = (until + timedelta(days=1)).isoformat() if until else "9999"
         return self._db.execute(
             "SELECT * FROM history WHERE low LIKE ? ESCAPE '\\' AND at >= ? AND at < ? AND (? = '' OR lang = ?)"
-            " ORDER BY id DESC LIMIT ?",
-            (pattern, since.isoformat() if since else "", end, lang, lang, limit),
+            " AND (? = 0 OR text != '') ORDER BY id DESC LIMIT ?",
+            (pattern, since.isoformat() if since else "", end, lang, lang, filled, limit),
         ).fetchall()
 
     def languages(self) -> list[str]:
         """Return the languages that occur, the most frequent first."""
-        rows = self._db.execute("SELECT lang FROM history GROUP BY lang ORDER BY COUNT(*) DESC").fetchall()
+        rows = self._db.execute(
+            "SELECT lang FROM history WHERE lang != '' GROUP BY lang ORDER BY COUNT(*) DESC"
+        ).fetchall()
         return [row["lang"] for row in rows]
 
     def audio_path(self, row: sqlite3.Row) -> Path | None:
@@ -123,20 +168,20 @@ class History:
 
     def size(self) -> tuple[int, int, int]:
         """Return the number of texts, the number of recordings and the bytes of the recordings."""
-        files = [p.stat().st_size for p in self.audio_dir.glob("*.ogg")]
+        files = [p.stat().st_size for p in self._recordings()]
         return self._db.execute("SELECT COUNT(*) FROM history").fetchone()[0], len(files), sum(files)
 
     def empty(self) -> bool:
         """Whether there is nothing to delete. Unlike `size` it does not look at every file."""
         text = self._db.execute("SELECT 1 FROM history LIMIT 1").fetchone()
-        return text is None and next(self.audio_dir.glob("*.ogg"), None) is None
+        return text is None and next(self._recordings(), None) is None
 
     def clear(self) -> int:
         """Delete all texts and recordings; the word statistics stay. Returns how many files could not be deleted."""
         self._db.execute("DELETE FROM history")
         self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # The journal must not keep the deleted texts.
         left = 0
-        for path in self.audio_dir.glob("*.ogg"):
+        for path in list(self._recordings()):
             try:
                 path.unlink()
             except OSError:

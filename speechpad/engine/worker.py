@@ -39,7 +39,7 @@ class Saver:
         self._thread: threading.Thread | None = None
 
     def save(self, path: str, pcm: np.ndarray) -> None:
-        """Take a recording. `done` is called when it is on the disk, or cannot be written."""
+        """Take a recording. `done` gets its path when it is on the disk, or cannot be written."""
         self._waiting.put((path, pcm))
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, daemon=True)
@@ -60,7 +60,7 @@ class Saver:
                 log.exception("Recording was not saved")
             del pcm  # Not kept until the next one comes.
             try:
-                self._done()
+                self._done(path)
             except OSError:
                 pass  # The app is gone; the main thread notices it too.
             self._waiting.task_done()
@@ -72,7 +72,7 @@ class Worker:
     def __init__(self, conn, models: str):
         self._conn = conn
         self._sending = threading.Lock()  # The saver answers from its own thread.
-        self._saver = Saver(lambda: self._send(("saved",)))
+        self._saver = Saver(lambda path: self._send(("saved", path)))
         self._models = Path(models)
         self._recognizer = None
         self._segmenter = None
@@ -128,7 +128,11 @@ class Worker:
         pcm = np.frombuffer(samples, dtype=np.int16)
         started = time.perf_counter()
         pieces = self._segmenter.split(sound(pcm))
-        texts = [" ".join(w.text for w in self._recognizer.recognize(p, language, e2e)) for _, p in pieces]
+        texts = []
+        for _, piece in pieces:
+            if texts:
+                self._send(("alive",))  # A long recording is not a hung engine.
+            texts.append(" ".join(w.text for w in self._recognizer.recognize(piece, language, e2e)))
         text = " ".join(t for t in texts if t)
         self._send(("result", job, text, len(pcm) / 16000, time.perf_counter() - started))
         if audio_path and text:

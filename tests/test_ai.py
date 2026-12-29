@@ -611,19 +611,21 @@ def test_a_failed_translation_gives_the_original(online, qt, program, service): 
     assert program.pasted[-1][0] == "Yana bir " and "не выбрано подключение" in online.notices[-1]
 
 
-def test_esc_stops_the_waiting_and_the_order_stays(online, qt, program, service):  # noqa: F811
+def test_esc_stops_the_waiting_and_no_text_is_lost(online, qt, program, service):  # noqa: F811
+    texts = []
+    online.text_shown.connect(lambda *what: texts.append(what[2]))
     service.go.clear()
     online.speak("en")
     heard(online, "birinchi")
     say(online, "ikkinchi")
     until(qt, lambda: service.seen)
-    assert not program.pasted
+    assert [text for text, *_ in program.pasted] == ["Ikkinchi "]  # A dictation waits for no service.
     online.escape()
-    assert [text for text, *_ in program.pasted] == ["Birinchi ", "Ikkinchi "]
+    assert texts == ["Birinchi"]  # Its place is taken by now, so it is shown.
     service.go.set()
     time.sleep(0.05)
     qt.processEvents()
-    assert len(program.pasted) == 2 and not online.works.busy
+    assert len(program.pasted) == len(texts) == 1 and not online.works.busy
 
 
 def test_the_translation_in_a_terminal_is_one_line(online, qt, program, service):  # noqa: F811

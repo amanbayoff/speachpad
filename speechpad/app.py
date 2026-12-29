@@ -5,14 +5,16 @@ import math
 import os
 import sqlite3
 import sys
+import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from speechpad import VERSION, ai, audio, connections, i18n, packs, tasks, updater, works
+from speechpad import VERSION, actions, ai, audio, connections, i18n, packs, tasks, updater, works
 from speechpad.assist import Assist
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
@@ -43,6 +45,7 @@ PREVIEW_MS = 1000  # How often the text on the screen follows the speech.
 DUCK_MS = 250  # The start signal is heard before the other sounds become quieter.
 MAX_SECONDS = 3600  # A forgotten recording must not fill the memory.
 _MINUTE = 1000 if os.environ.get("SPEECHPAD_TEST_MINUTES_ARE_SECONDS") else 60_000  # In milliseconds.
+MOST_UNHEARD = 3  # Recordings without a text that are offered: an hour of speech takes 115 MB of the memory.
 MAX_WOKEN_SECONDS = 120  # A recording nobody started by hand must end even in a very noisy room.
 
 
@@ -55,6 +58,8 @@ class _Job:
     smart: bool = False  # The text is formatted before it is inserted.
     task: Task | None = None  # What an AI service does with the text before it is inserted.
     commands_only: bool = False  # After the wake phrase nothing but a voice command is carried out.
+    samples: bytes = b""  # What was said, until its text is there.
+    quiet: bool = False  # The text is only shown and not typed anywhere.
 
 
 @dataclass
@@ -74,6 +79,17 @@ class _Pending:
     ready: bool = False
     blocks: list = field(default_factory=list)
     work: works.Work | None = None  # The request to a service.
+    window: int = 0  # What was in front when the text was sent to a service.
+    late: bool = False  # Meanwhile the person has begun to dictate something else.
+
+
+@dataclass
+class Unheard:
+    """A recording without a text: the engine did not answer, or the person did not want to wait."""
+
+    settings: dict
+    row: int = 0  # Its place in the history.
+    samples: bytes = b""  # Without a history it is only in the memory.
 
 
 @dataclass
@@ -104,6 +120,10 @@ class App(QObject):
     smart_model_needed = Signal()  # Somebody wants the formatting, but its model is not there.
     window_wanted = Signal()  # The wake phrase asks for the window.
     rest_wanted = Signal()  # Nobody has used the program for some time.
+    unheard_changed = Signal()  # A recording without a text can be recognised again, or not any more.
+    # A text for a window of its own: title, explanation, text, blocks, and whether the person waits for it.
+    text_shown = Signal(str, str, str, object, bool)
+    _written = Signal()  # A thread has written a recording.
 
     def __init__(self):
         super().__init__()
@@ -143,6 +163,10 @@ class App(QObject):
         self._held = False  # The recording lasts as long as the hotkey is held.
         self._again: dict[int, tuple[int, str]] = {}
         self._pending: dict[int, _Pending] = {}  # In the order in which they were dictated.
+        self.unheard: list[Unheard] = []
+        self.windows_with_text = 0  # Texts that are only in a window of ours: the program must not rest then.
+        self._late_audio: dict[str, int] = {}  # Recordings the engine may still write, and their rows.
+        self._writing: list[threading.Thread] = []
 
         self.engine.state_changed.connect(self._on_engine_state)
         self.engine.result.connect(self._on_result)
@@ -151,6 +175,8 @@ class App(QObject):
         self.engine.fallback.connect(self._on_fallback)
         self.engine.broken.connect(self._on_broken)
         self.engine.file_done.connect(self._on_file_done)
+        self.engine.saved.connect(self._on_saved)
+        self._written.connect(self.history_changed)
         self.hotkey.pressed.connect(self._on_hotkey)
         self.hotkey.second.connect(lambda: self._on_hotkey(second=True))
         self.hotkey.paste.connect(self.paste_last)
@@ -205,8 +231,8 @@ class App(QObject):
 
     @property
     def recognising(self) -> bool:
-        """Whether a dictated text is still going to be inserted."""
-        return bool(self._jobs or self._pending)
+        """Whether a dictated text is still going to be inserted. Nobody has to wait for the answer of a service."""
+        return bool(self._jobs) or any(p.work is None for p in self._pending.values())
 
     @property
     def dictating(self) -> bool:
@@ -243,13 +269,113 @@ class App(QObject):
         return Task(tasks.SPEAK, language=language)
 
     def escape(self) -> None:
-        """Forget the recording, or stop the formatting: a dictated text comes plain, a selected one stays as it is."""
+        """Forget the recording, or stop waiting: a dictated text comes plain, a selected one stays as it is."""
         if self.recording:
             self.cancel_recording()
         elif self.selection.formatting:
             self.selection.cancel()
+        elif self._jobs:
+            self.cancel_recognising()
         else:
             self.cancel_formatting()
+
+    def cancel_recognising(self) -> None:
+        """Do not wait for the text. What was said is kept, and a text that comes later goes nowhere."""
+        jobs, self._jobs = self._jobs, {}
+        log.info("Recognition cancelled")
+        kept = False
+        for number, job in jobs.items():
+            self.engine.forget(number)
+            if job.done:
+                self._answer(job, "", tr("Распознавание отменено"))
+            elif not job.commands_only:
+                self._keep_unheard(job)
+                kept = True
+        self._drop_preview()
+        if kept:
+            self.notice.emit(tr("Распознавание отменено.") + " " + self._where_unheard(), "info")
+        self._restart_unload_timer()
+        self.formatting_changed()
+
+    # Recordings without a text -----------------------------------------------------------------
+
+    def _keep_unheard(self, job: _Job) -> None:
+        found = Unheard(job.settings, samples=job.samples)
+        if self.settings["save_history"]:
+            try:
+                found.row, thread = self.history.add_unheard(job.samples)
+            except (sqlite3.Error, OSError):  # Then it stays in the memory.
+                log.exception("The recording was not kept in the history")
+            else:
+                found.samples = b""
+                if job.audio:
+                    self._late_audio[str(job.audio)] = found.row
+                self._writing = [t for t in self._writing if t.is_alive()] + [thread]
+                threading.Thread(target=self._tell_written, args=(thread,), daemon=True).start()
+        self.unheard = [*self.unheard, found][-MOST_UNHEARD:]
+        self.unheard_changed.emit()
+        self.history_changed.emit()
+
+    def _tell_written(self, thread: threading.Thread) -> None:
+        thread.join()
+        try:
+            self._written.emit()
+        except RuntimeError:  # The program is closing.
+            pass
+
+    def _where_unheard(self) -> str:
+        if self.settings["save_history"]:
+            return tr("Запись сохранена в истории, там её можно распознать заново.")
+        return tr("Запись можно распознать заново на главной странице, пока программа открыта.")
+
+    def hear_again(self) -> None:
+        """Recognise the newest recording that has no text once more. Its text is only shown."""
+        if not self.unheard or self.recording:
+            return
+        if not self.engine.model_ready:
+            self.model_needed.emit()
+            return
+        found = self.unheard[-1]
+        if found.row:
+            row = self.history.get(found.row)
+            if row is None or self.history.audio_path(row) is None:
+                self.drop_unheard()
+                self.notice.emit(tr("Аудио этой записи не сохранено"), "warning")
+                return
+            self.recognise_again(found.row, "auto")
+        else:
+            self._prepare_engine()
+            job = _Job(settings=found.settings, samples=found.samples, quiet=True)
+            self._recognise(job)
+            self.drop_unheard()
+            self.formatting_changed()
+
+    def drop_unheard(self) -> None:
+        """Do not offer the newest one any more. In the history it stays."""
+        if self.unheard:
+            self.unheard.pop()
+            self.unheard_changed.emit()
+
+    def _heard_again(self, row_id: int) -> None:
+        if any(found.row == row_id for found in self.unheard):
+            self.unheard = [found for found in self.unheard if found.row != row_id]
+            self.unheard_changed.emit()
+
+    def _on_saved(self, path: str) -> None:
+        if row := self._late_audio.pop(path, 0):
+            for thread in self._writing:
+                thread.join(1.0)
+            self.history.set_audio(row, Path(path))
+            self.history_changed.emit()
+
+    def _answer(self, job: _Job, text: str, note: str) -> None:
+        """Give a text to the window that asked for it. A window that is gone must not stop anything else."""
+        try:
+            job.done(text, note)
+        except Exception:
+            log.exception("Nobody takes the text any more")
+            if text:
+                self._lost_place(text, [], job.settings)
 
     def _automatic(self) -> Task | None:
         """Return what a service has to do with every dictation, when the person wants that."""
@@ -332,6 +458,8 @@ class App(QObject):
             self.notice.emit(str(error), "error")
             return False
         self._held = self._woken = False
+        for pending in self._pending.values():
+            pending.late = True  # An answer that comes now would disturb the new text.
         self._unload_timer.stop()
         if ready:
             self._prepare_engine()
@@ -395,7 +523,7 @@ class App(QObject):
         job = self._target
         if len(samples) < MIN_SECONDS * audio.RATE:
             if job.done:
-                job.done("", tr("Запись слишком короткая. Повторите и говорите чуть дольше."))
+                self._answer(job, "", tr("Запись слишком короткая. Повторите и говорите чуть дольше."))
             elif held:
                 self.notice.emit(tr("Удерживайте клавишу, пока говорите"), "info")
             self._restart_unload_timer()
@@ -405,20 +533,30 @@ class App(QObject):
             else:
                 note = tr("Звук не обнаружен. Проверьте, что выбран нужный микрофон и он не выключен.")
             if job.done:
-                job.done("", note)
+                self._answer(job, "", note)
         else:
             if self.settings["save_history"] and not job.done:
                 job.audio = self.history.new_audio_path()
+            job.samples = samples.obj
+            self._recognise(job)
+        if not self._jobs:
+            self._drop_preview()
+        self._watch_escape()
+        self.status_changed.emit()
+
+    def _recognise(self, job: _Job) -> None:
+        try:
             number = self.engine.dictate(
-                samples.obj,
+                job.samples,
                 self.language_code(job.settings),
                 job.settings["output"] == "e2e",
                 str(job.audio or "") or None,
             )
-            self._jobs[number] = job
-        if not self._jobs:
-            self._drop_preview()
-        self.status_changed.emit()
+        except OSError as error:  # Windows did not start the process.
+            log.exception("The engine does not start")
+            self._not_heard(job, str(error))
+            return
+        self._jobs[number] = job
 
     def _duck(self) -> None:
         if self.recording:
@@ -447,7 +585,7 @@ class App(QObject):
         self._drop_preview()
         log.info("Recording cancelled")
         if self._target.done:
-            self._target.done("", tr("Запись отменена"))
+            self._answer(self._target, "", tr("Запись отменена"))
         self.notice.emit(tr("Запись отменена, текст не вставлен"), "info")
         self._restart_unload_timer()
         self.status_changed.emit()
@@ -490,14 +628,14 @@ class App(QObject):
     def _on_wake(self) -> None:
         if self.recording or not self.settings["wake_enabled"] or not self.settings["wizard_done"]:
             return
-        actions = self.settings["wake_actions"]
+        wanted = self.settings["wake_actions"]
         log.info("Wake phrase heard")
         # The recording comes first: it remembers the window that is in front now.
-        if ("dictation" in actions or "commands" in actions) and self.start_recording():
+        if ("dictation" in wanted or "commands" in wanted) and self.start_recording():
             self._woken = True
-            self._target.commands_only = "dictation" not in actions
+            self._target.commands_only = "dictation" not in wanted
             self.wake.set_mode("follow")
-        if "window" in actions:
+        if "window" in wanted:
             self.window_wanted.emit()
 
     def _on_wake_silence(self) -> None:
@@ -582,15 +720,35 @@ class App(QObject):
             return
         if not self.recording:  # Else it already belongs to the next recording.
             self._drop_preview()
+        try:
+            self._take(number, job, raw)
+        except Exception:  # Whatever happens, the text is not lost and the next dictation works.
+            log.exception("The text was not delivered")
+            self._pending.pop(number, None)
+            self._lost_place(plain(raw, job.settings), [], job.settings)
+        self.formatting_changed()
+
+    def _lost_place(self, text: str, blocks: list, settings: dict) -> None:
+        """There is nobody to give a text to: it is the last one now, and the person can copy it."""
+        self.last.at, self.last.lang, self.last.row = datetime.now(), guess_language(text, settings["languages"]), 0
+        self._show_last(text, blocks, "")
+        self.result_ready.emit(text)
+        self.notice.emit(tr("Текст не вставлен. Он на главной странице, его можно скопировать."), "warning")
+
+    def _take(self, number: int, job: _Job, raw: str) -> None:
         if job.done:
-            job.done(plain(raw, job.settings), "")
-            self.status_changed.emit()
+            self._answer(job, plain(raw, job.settings), "")
             return
         if job.commands_only:
             self._do_command(job, raw)
-            self.status_changed.emit()
             return
         result = finish(raw, job.settings, desktop.clipboard_text)
+        if job.quiet:
+            if result.text:
+                self._deliver(job, result)
+            else:
+                self.notice.emit(tr("Речь не распознана"), "info")
+            return
         if result.action == "undo":
             self.undo()
         elif result.action == "copy":
@@ -607,7 +765,6 @@ class App(QObject):
             self.notice.emit(tr("Фрагмент пуст: в буфере обмена нет текста"), "info")
         else:
             self.notice.emit(tr("Речь не распознана"), "info")
-        self.status_changed.emit()
 
     # AI services -------------------------------------------------------------------------------
 
@@ -628,7 +785,7 @@ class App(QObject):
             self._deliver_in_turn(number, job, result)
             self._tell_ai_problem(job.task, str(error))
             return
-        pending = self._pending[number] = _Pending(job, result, work=work)
+        pending = self._pending[number] = _Pending(job, result, work=work, window=desktop.foreground())
         pending.row = self._remember(job, result)
         self._watch_escape()
 
@@ -642,12 +799,15 @@ class App(QObject):
             problem = tr("сервис ничего не ответил")
         if work.state == works.DONE and not problem:
             pending.blocks = markup.paragraphs(work.result)
+        aside = self._moved(pending)
         self._flush()
         if problem:
-            self._tell_ai_problem(work.task, problem)
+            self._tell_ai_problem(work.task, problem, aside)
 
-    def _tell_ai_problem(self, task: Task, problem: str) -> None:
-        if task.translates:
+    def _tell_ai_problem(self, task: Task, problem: str, aside: bool = False) -> None:
+        if aside:
+            text = tr("ИИ не ответил: {problem}. Ваш текст показан в отдельном окне.", problem=problem.rstrip("."))
+        elif task.translates:
             text = tr("ИИ не перевёл текст: {problem}. Вставлен текст без перевода.", problem=problem.rstrip("."))
         else:
             text = tr("ИИ не исправил текст: {problem}. Вставлен обычный текст.", problem=problem.rstrip("."))
@@ -767,23 +927,54 @@ class App(QObject):
             self.notice.emit(tr("Форматирование отменено, вставлен обычный текст"), "info")
 
     def _deliver_in_turn(self, number: int, job: _Job, result) -> None:
-        """Type a text, but not before the texts that were dictated earlier."""
-        if self._pending:
+        """Type a text, but not before the earlier ones that are being formatted. A service may take minutes."""
+        if any(p.work is None for p in self._pending.values()):
             self._pending[number] = _Pending(job, result, ready=True)
         else:
             self._deliver(job, result)
 
     def _flush(self) -> None:
         """Type the texts whose turn has come."""
-        while self._pending and (first := next(iter(self._pending.values()))).ready:
-            del self._pending[next(iter(self._pending))]
-            self._deliver(first.job, first.result, first.blocks, first.row, first.work is not None)
+        for number, pending in list(self._pending.items()):
+            if not pending.ready:
+                if pending.work is None:
+                    break
+                continue
+            if self._pending.pop(number, None) is None:
+                continue
+            if pending.work and self._moved(pending):
+                self._show_aside(pending)
+            else:
+                self._deliver(pending.job, pending.result, pending.blocks, pending.row, pending.work is not None)
         self.formatting_changed()
+
+    def _moved(self, pending: _Pending) -> bool:
+        """Whether the person does something else by now: then the answer of a service must not come between it."""
+        busy = self.recording or self.selection.busy or self.assist.shown
+        return pending.late or busy or desktop.foreground() != pending.window
+
+    def _show_aside(self, pending: _Pending) -> None:
+        """Show an answer that comes too late for its place in a window. It takes neither the cursor nor the focus."""
+        text = markup.to_plain(pending.blocks) if pending.blocks else pending.result.text
+        if pending.row and pending.blocks:
+            try:
+                self.history.set_formatted(pending.row, pending.blocks, pending.result.text)
+            except (sqlite3.Error, OSError):
+                log.exception("The answer was not written")
+        if not pending.late:
+            self.last.at, self.last.lang, self.last.row = datetime.now(), pending.result.lang, pending.row
+            self._show_last(text, pending.blocks, pending.result.text if pending.blocks else "")
+            self.last.changed = bool(pending.blocks)
+            self.result_ready.emit(text)
+        title = tasks.title(pending.work.task, actions.own_names(self.settings))
+        note = tr("Вы уже заняты другим, поэтому текст не вставлен. Скопируйте его, если он нужен.")
+        self.text_shown.emit(title, note, text, pending.blocks, False)
+        self.history_changed.emit()
 
     def formatting_changed(self) -> None:
         """Take or release Esc and show the state."""
         self._watch_escape()
-        if not (self.formatting or self.asking or self.selection.formatting or self.recording):
+        if not self._waits and not self.recording:
             self.hotkey.release_escape()
         self.status_changed.emit()
 
@@ -797,10 +988,13 @@ class App(QObject):
         self.status_changed.emit()
 
     def _watch_escape(self) -> None:
-        """While a text is being formatted Esc stops that."""
-        formatting = self.formatting or self.asking or self.selection.formatting
-        if formatting and not self.recording and self.settings["escape_cancels"]:
+        """While somebody waits for a text Esc stops that."""
+        if self._waits and not self.recording and self.settings["escape_cancels"]:
             self.hotkey.watch_escape()
+
+    @property
+    def _waits(self) -> bool:
+        return bool(self._jobs) or self.formatting or self.asking or self.selection.formatting
 
     def _on_formatter_state(self) -> None:
         self._update_watch()
@@ -829,7 +1023,8 @@ class App(QObject):
         self.last.text, self.last.at, self.last.lang = text, datetime.now(), result.lang
         self.last.blocks, self.last.plain = blocks, result.text if blocks else ""
         self.last.changed = changed and bool(blocks)
-        self._type(text, job.window, *([blocks] if blocks else []))
+        if not job.quiet:
+            self._type(text, job.window, *([blocks] if blocks else []))
         if row is None:
             row = self._remember(job, result)
         elif row and blocks:
@@ -881,7 +1076,7 @@ class App(QObject):
         if self.recording:
             return
         text, blocks = self.last.text, self.last.blocks
-        if not text and (rows := self.history.search(limit=1)):
+        if not text and (rows := self.history.search(limit=1, filled=True)):
             text, blocks = rows[0]["text"], blocks_of(rows[0])
         if not text:
             self.notice.emit(tr("Пока нет текста, который можно вставить ещё раз"), "info")
@@ -923,15 +1118,29 @@ class App(QObject):
         self._restart_unload_timer()
         if number == self._preview_job or not self.recording:
             self._drop_preview()  # A preview that fails is not worth a message.
-        if job is not None or again:
-            if job and job.done:
-                job.done("", tr("Не удалось распознать речь: {message}", message=message))
-            self.notice.emit(
-                tr("Не удалось распознать речь: {message}.{advice}", message=message, advice=self._advice()), "error"
-            )
+        if self._closed:
+            return
+        if job:
+            self._not_heard(job, message)
+        elif again:
+            self._tell_not_heard(message)
         if again:
             self.history_changed.emit()
-        self.status_changed.emit()
+        self.formatting_changed()
+
+    def _not_heard(self, job: _Job, message: str) -> None:
+        """The engine gave no text: what was said must not be lost."""
+        if job.done:
+            self._answer(job, "", tr("Не удалось распознать речь: {message}", message=message))
+        elif not job.commands_only:
+            self._keep_unheard(job)
+            self._tell_not_heard(message, " " + self._where_unheard())
+            return
+        self._tell_not_heard(message)
+
+    def _tell_not_heard(self, message: str, more: str = "") -> None:
+        text = tr("Не удалось распознать речь: {message}.{advice}", message=message, advice=self._advice())
+        self.notice.emit(text + more, "error")
 
     def _advice(self) -> str:
         """The way out when the only model is the one for the video card and it does not start."""
@@ -998,10 +1207,16 @@ class App(QObject):
         settings = self.settings if language == "auto" else {**self.settings, "languages": [language]}
         result = finish(" ".join(word[0] for word in words), settings)
         if result.text:
+            self._heard_again(row_id)
+            if (old := self.history.get(row_id)) and not old["text"]:
+                self.history.count(result.words)
+                self.last.at, self.last.lang, self.last.row = datetime.now(), result.lang, row_id
             self.history.change(row_id, result.text, result.lang)
             if row_id == self.last.row:
                 self._show_last(result.text, [], "")
             self.notice.emit(tr("Запись распознана заново"), "info")
+        elif (old := self.history.get(row_id)) and not old["text"]:
+            self.notice.emit(tr("Речь не распознана"), "info")
         else:
             self.notice.emit(tr("Речь не распознана, прежний текст сохранён"), "info")
         self.history_changed.emit()
@@ -1014,6 +1229,8 @@ class App(QObject):
             self.batch.stop(job)
         self.last.at, self.last.row = None, 0
         self._show_last("", [], "")
+        self.unheard = []
+        self.unheard_changed.emit()
         self.lessons = []
         self.lesson_changed.emit()
         self.history_changed.emit()
@@ -1154,6 +1371,8 @@ class App(QObject):
             or self.files.items  # Their texts may not be saved yet.
             or self.player.playing
             or only_here
+            or any(found.samples for found in self.unheard)
+            or self.windows_with_text
         )
 
     @property
@@ -1419,7 +1638,14 @@ class App(QObject):
         for pending in self._pending.values():  # Those that are being formatted are in the history already.
             if pending.ready and not pending.row:
                 self._remember(pending.job, pending.result)
+        if self.settings["save_history"]:  # What was said a moment ago can be recognised after the next start.
+            for job in self._jobs.values():
+                if job.samples and not job.done and not job.commands_only:
+                    self._keep_unheard(job)
+        self._jobs = {}
         self.engine.unload(wait=True)
+        for thread in self._writing:
+            thread.join()
         self.history.close()
 
 

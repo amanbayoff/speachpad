@@ -41,13 +41,14 @@ class FakeEngine(QObject):
     bench = Signal(float, float, str, float)
     fallback = Signal(str)
     broken = Signal(str)
+    saved = Signal(str)
 
     def __init__(self, *_):
         super().__init__()
         self.state, self.device, self.model_ready, self.gpu_only = client.UNLOADED, "cpu", True, False
         self.ending = False
         self.avoid_gpu, self.busy, self.pid, self.load_seconds = False, False, None, 0.0
-        self.requests, self.loads, self.previews = [], 0, 0
+        self.requests, self.loads, self.previews, self.forgotten = [], 0, 0, []
 
     def load(self):
         self.loads += 1
@@ -57,6 +58,9 @@ class FakeEngine(QObject):
     def set_device(self, _): ...
 
     def set_model(self, _): ...
+
+    def forget(self, number):
+        self.forgotten.append(number)
 
     def dictate(self, *request):
         self.requests.append(request)

@@ -209,6 +209,15 @@ jobs:
           Remove-NetFirewallRule -DisplayName offline
           Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
           exit $code
+      - name: Test Word, twenty tasks in a row and an engine that hangs
+        if: ${{ !cancelled() && env.EXE }}
+        run: |
+          New-NetFirewallRule -DisplayName offline -Direction Outbound -Program $env:EXE -Action Block | Out-Null
+          python scripts/windows_test.py $env:EXE recovery
+          $code = $LASTEXITCODE
+          Remove-NetFirewallRule -DisplayName offline
+          Stop-Process -Name SpeechPad, speechpad-tray, speechpad-format -Force -ErrorAction SilentlyContinue
+          exit $code
       - name: Test the formatting for one program, of the history and of a file
         if: ${{ !cancelled() && env.EXE }}
         run: |

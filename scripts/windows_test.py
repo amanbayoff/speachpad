@@ -1463,19 +1463,22 @@ class Service:
     def __init__(self):
         self.seen: list[dict] = []
         self.slow = threading.Event()  # Set: the answer does not come.
+        self.pause, self.code = 0.0, 200
         service = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 service.seen.append(body)
+                code = service.code
+                time.sleep(service.pause)
                 while service.slow.is_set():
                     time.sleep(0.1)
                 text = "SALOM DUNYO" if "salom dunyo" in body["messages"][-1]["content"] else "BOSHQA"
                 choice = {"message": {"content": text}, "finish_reason": "stop"}
                 answer = json.dumps({"choices": [choice]}).encode()
                 with contextlib.suppress(OSError):  # The program has cancelled it.
-                    self.send_response(200)
+                    self.send_response(code)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(answer)))
                     self.end_headers()
@@ -1562,6 +1565,221 @@ def _service(target: Target, shown: Menu, put, back) -> None:
     stop_all()
     settings(ai_connections=[], ai_main="")
     service.server.shutdown()
+
+
+WORD_FORMATS = ("Rich Text Format", "Embed Source", "Object Descriptor", "Link Source", "Link Source Descriptor")
+
+
+def copy_as(target: Target, table: bool) -> None:
+    """Let the field answer Ctrl+C like Word, with all formats Word gives, or like Excel."""
+    import win32clipboard
+
+    def copied(_event) -> str:
+        text = target.field.get("sel.first", "sel.last") if target.field.tag_ranges("sel") else ""
+        if not text:
+            return "break"
+        body = f"<p class=MsoNormal>{text}</p>"
+        if table:
+            body = "<table>" + "".join(f"<tr><td>{word}</td></tr>" for word in text.split("\n")) + "</table>"
+        page = f"<html><body><!--StartFragment-->{body}<!--EndFragment--></body></html>".encode()
+        head = "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\nStartFragment:{:010}\r\nEndFragment:{:010}\r\n"
+        size = len(head.format(0, 0, 0, 0))
+        begin, end = page.index(b"<!--StartFragment-->") + 20, page.index(b"<!--EndFragment-->")
+        page = head.format(size, size + len(page), size + begin, size + end).encode() + page
+        open_clipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+            win32clipboard.SetClipboardData(win32clipboard.RegisterClipboardFormat("HTML Format"), page)
+            for name in ("Biff12", "XML Spreadsheet") if table else WORD_FORMATS:
+                win32clipboard.SetClipboardData(win32clipboard.RegisterClipboardFormat(name), b"{\\rtf1 x}")
+        finally:
+            win32clipboard.CloseClipboard()
+        return "break"
+
+    target.field.bind("<<Copy>>", copied)
+
+
+def recovery() -> None:
+    """What Word copies, twenty tasks and dictations in a row, an engine that hangs, and Esc."""
+    target, own = Target(), "old clipboard"
+    field, shown, service = target.field, Menu(target), Service()
+    row = {"id": "fake", "name": "Sinov", "url": service.url, "model": "fake", "prompt": ""}
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(
+        **common, hotkey_menu="Ctrl+Alt+M", hotkey_mode="toggle", smart_always=False, unload_minutes=15,
+        hotkey_actions=[{"action": "ai.speak", "key": "Ctrl+Alt+Y"}, {"action": "ai.ask", "key": "Ctrl+Alt+J"}],
+        restore_clipboard=True, escape_cancels=True, uz_alphabet="old", add_space=True, profiles=[],
+        ai_connections=[row], ai_main="fake", ai_auto=False, ai_language_last="en", save_history=True,
+    )  # fmt: skip
+    log = DATA / "speechpad.log"
+    log.unlink(missing_ok=True)
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+
+    def put(text: str, mark: bool = True) -> None:
+        target.click()
+        field.delete("1.0", "end")
+        field.insert("1.0", text)
+        if mark:
+            field.tag_add("sel", "1.0", "end-1c")
+        target.root.clipboard_clear()
+        target.root.clipboard_append(own)
+        target.until(lambda: False, 0.3)
+
+    # A text of Word.
+    copy_as(target, table=False)
+    for text, new in (("Салом дунё", "Salom dunyo"), ("Салом\nдунё", "Salom\ndunyo")):
+        put(text)
+        shown.open()
+        shown.search("Сменить алфавит")
+        took = target.until(lambda new=new: target.text() == new, 10)
+        check("a text of Word is changed from the menu", took >= 0, f"{took:.2f} s {target.text()!r}")
+        check("the clipboard is given back: Word", target.until(lambda: target.held() == own, 5) >= 0, target.held())
+        shown.gone()
+    copy_as(target, table=True)
+    put("Салом\nдунё")
+    shown.open()
+    shown.search("Сменить алфавит")
+    result = window("SpeechPad: готовый текст", 15)
+    texts = [f.get_value() for f in result.descendants(control_type="Edit")]
+    check("the result of a table is only shown", any("dunyo" in t for t in texts), texts)
+    check("the table stays", target.text() == "Салом\nдунё", target.text())
+    picture("table-result")
+    click(result, "Закрыть")
+    copy_as(target, table=False)
+
+    # Twenty times both tasks, with an ordinary dictation after each.
+    def dictated(name: str, wanted: str = "") -> None:
+        put("", mark=False)
+        hotkey()
+        target.until(lambda: False, 0.4)
+        hotkey()
+        took = target.until(target.text, 40)
+        good = took >= 0 and (not wanted or target.text() == wanted)
+        if not good:
+            picture("no-dictation")
+        check(f"a dictation {name}", good, f"{took:.2f} s {target.text()!r}")
+
+    dictated("at first")
+    sentence = target.text()
+    began = time.monotonic()
+
+    def handle() -> int:
+        found = USER.FindWindowW(None, ANSWER_TITLE)
+        return found if found and USER.IsWindowVisible(found) else 0
+
+    def panel() -> bool:
+        found = USER.FindWindowW(None, "SpeechPad: запись")
+        return bool(found and USER.IsWindowVisible(found))
+
+    for number in range(20):
+        kind = ("fast", "slow", "failing", "silent")[number % 4]
+        service.pause, service.code = 1.0 if kind == "slow" else 0.0, 500 if kind == "failing" else 200
+        service.slow.set() if kind == "silent" else service.slow.clear()
+        put("", mark=False)
+        count = len(service.seen)
+        hotkey("y")
+        target.until(lambda: False, 0.4)
+        hotkey("y")
+        if kind == "silent":
+            check("the service is asked", target.until(lambda count=count: len(service.seen) > count, 40) >= 0)
+        else:
+            took = target.until(target.text, 40)
+            wanted = sentence if kind == "failing" else "BOSHQA "
+            check(f"{number}: say and translate, {kind}", target.text() == wanted, f"{took:.2f} s {target.text()!r}")
+        dictated(f"after «say and translate», {number} {kind}", sentence)
+        put("", mark=False)
+        hotkey("j")
+        check(f"{number}: the window of the task", target.until(handle, 10) >= 0)
+        ours = lambda: USER.GetForegroundWindow() == handle()  # noqa: E731
+        check(f"{number}: it has the keyboard", target.until(ours, 5) >= 0)
+        hotkey()
+        target.until(lambda: False, 0.4)
+        hotkey()
+        dialog = Desktop(backend="uia").window(handle=handle())
+        check(f"{number}: the task is spoken", wait(lambda dialog=dialog: field_says(dialog, "nternet"), 30, 0.2))
+        count = len(service.seen)
+        click(dialog, "Отправить")
+        if kind in ("fast", "slow"):
+            check(
+                f"{number}: the answer", wait(lambda dialog=dialog: button_is_there(dialog, "Вставить"), 20) is not None
+            )
+            click(dialog, "Вставить")
+            took = target.until(lambda: "BOSHQA" in target.text(), 15)
+            check(f"{number}: it is written", took >= 0, target.text())
+        else:
+            check(
+                f"{number}: the service is asked", target.until(lambda count=count: len(service.seen) > count, 10) >= 0
+            )
+            click(dialog, "Закрыть")
+        check(f"{number}: the window is closed", target.until(lambda: not handle(), 10) >= 0)
+        dictated(f"after the own task, {number} {kind}", sentence)
+        if kind == "silent":  # Esc: nobody waits for the service any more.
+            press("esc")
+            release("esc")
+            service.slow.clear()
+    say(f"twenty rounds took {time.monotonic() - began:.0f} s")
+    check("the panel is gone", target.until(lambda: not panel(), 10) >= 0)
+    for text in [w for w in Desktop(backend="uia").windows() if w.window_text() == "SpeechPad: готовый текст"]:
+        text.close()
+
+    # An engine that hangs: it is there, but does nothing.
+    old = engines()[0]
+    old.suspend()
+    put("", mark=False)
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    target.until(lambda: False, 3)
+    picture("engine-hangs")
+    took = target.until(target.text, 90)
+    check("the text comes although the engine hung", target.text() == sentence, f"{took:.1f} s {target.text()!r}")
+    check("it is a new engine", not old.is_running() and len(engines()) == 1)
+    dictated("after the engine that hung", sentence)
+
+    # Esc while it hangs: the program is ready at once, and what was said is kept.
+    engines()[0].suspend()
+    put("", mark=False)
+    hotkey()
+    target.until(lambda: False, 0.7)
+    hotkey()
+    target.until(lambda: False, 1)
+    press("esc")
+    release("esc")
+    check("Esc ends the waiting", told("Распознавание отменено") and target.until(lambda: not panel(), 5) >= 0)
+    kept = lambda: list((DATA / "audio").glob("*.wav"))  # noqa: E731
+    check("the recording is kept", wait(kept, 5) is not None)
+    hotkey()  # The next one waits until the engine is known to hang.
+    target.until(lambda: False, 0.7)
+    hotkey()
+    took = target.until(target.text, 90)
+    check("only the next text comes", target.text() == sentence, f"{took:.1f} s {target.text()!r}")
+    start()
+    main = window()
+    click_shown(main, "Распознать заново")
+    check(
+        "the kept recording is recognised", wait(lambda: not button_is_there(main, "Распознать заново"), 40) is not None
+    )
+    picture("recognised-again")
+    main.close()
+    text = log_text()
+    check("the texts are not in the log", "nternet o" not in text and "BOSHQA" not in text)
+    check("no error is in the log", "Traceback" not in text, text[-3000:] if "Traceback" in text else "")
+    stop_all()
+    settings(ai_connections=[], ai_main="", hotkey_menu="", hotkey_actions=[], ai_language_last=None)
+    service.server.shutdown()
+    target.root.destroy()
+
+
+def field_says(parent, text: str) -> bool:
+    """Whether a field of a window has this text."""
+    return any(text in field.get_value() for field in parent.descendants(control_type="Edit"))
+
+
+def button_is_there(parent, text: str) -> bool:
+    """Whether a window shows a button."""
+    return any(b.window_text().strip() == text and b.is_visible() for b in parent.descendants(control_type="Button"))
 
 
 _NEWEST = "SELECT text, plain FROM history WHERE blocks IS NOT NULL AND id = (SELECT MAX(id) FROM history)"
@@ -1959,6 +2177,7 @@ say(
     "selected": selected,
     "menu": menu,
     "texts": texts,
+    "recovery": recovery,
     "tray": tray,
     "measure": measure,
     "autostart": autostart,
