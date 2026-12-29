@@ -67,7 +67,15 @@ def pick(app, qt, menu, title):  # noqa: F811
         for number in range(part.list.count()):
             if part.list.item(number).text() == title:
                 part.list.itemClicked.emit(part.list.item(number))
-                until(qt, lambda: not app.selection.busy and not app.assist.busy or menu.inside and menu.isVisible())
+                until(
+                    qt,
+                    lambda: (
+                        not app.selection.busy
+                        and (not app.assist.busy or app.assist.talk)
+                        or menu.inside
+                        and menu.isVisible()
+                    ),
+                )
                 return
     raise AssertionError(f"{title} is not in {[titles(p) for p in menu._visible()]}")
 
@@ -115,6 +123,20 @@ def test_a_text_that_comes_late_changes_the_open_menu(app, qt, program, menu, mo
     program.press_copy()
     until(qt, lambda: not app.selection.busy)
     assert titles(menu.offline)[1] == "Сменить регистр" and clipboard() == "mine"
+
+
+def test_a_closed_menu_stays_closed(app, qt, program, menu, monkeypatch):  # noqa: F811
+    """The program still waits for the copied text when the person closes the menu at once."""
+    monkeypatch.setattr(selection, "COPY_SECONDS", 5)
+    app.hotkey.menu.emit()
+    until(qt, menu.isVisible)
+    assert app.selection.busy
+    QTest.keyClick(menu.search, Qt.Key.Key_Escape)
+    until(qt, lambda: not app.selection.busy)
+    qt.processEvents()
+    assert not menu.isVisible() and not app.assist.busy
+    app.hotkey.menu.emit()  # It can be opened again.
+    until(qt, menu.isVisible)
 
 
 def test_what_is_impossible_is_not_offered(app, qt, program, menu):  # noqa: F811
@@ -448,7 +470,7 @@ def test_nothing_of_the_offline_part_uses_the_network(app, qt, program, menu, mo
     app.change(snippets=[{"phrase": "manzil", "text": "Toshkent"}])
     program.window = 0
     say(app, "oxirgi matn")
-    for action in actions.ALL:
+    for action in actions.ordered(app.settings, OFFLINE):
         program.window, program.selected = 5, "salom dunyo" if action.text else ""
         app.last.typed.append(_Typed(5, "x"))
         opened(app, qt, menu)

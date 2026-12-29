@@ -28,6 +28,7 @@ from speechpad.smart import batch, markup, service
 from speechpad.text import translit
 from speechpad.text.change import next_case
 from speechpad.ui import theme
+from speechpad.ui.answer import reader
 from speechpad.ui.dialogs import confirm, teach
 from speechpad.ui.settings_pages import clear_button, hotkey_field
 from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, paint, row, write
@@ -396,7 +397,7 @@ class HistoryPage(Page):
         def switch() -> None:
             shown["plain"] = not shown["plain"]
             text.setText(entry["plain"] if shown["plain"] else entry["text"])
-            other.setText(tr("С форматированием") if shown["plain"] else tr("Как сказано"))
+            other.setText(tr("Обработанный текст") if shown["plain"] else tr("Как сказано"))
 
         def take() -> None:
             self.app.copy(entry["plain"], []) if shown["plain"] else self.app.copy(entry["text"], blocks)
@@ -420,7 +421,8 @@ class HistoryPage(Page):
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, word, again, None, delete))
+        name = tr("Диктовка {time}", time=time.text())
+        card.add(row(play, copy, word, again, reader(self.app, lambda: entry["text"], lambda: name), None, delete))
         if busy:
             card.add(label(tr("Форматируется…"), "muted"))
             again.setEnabled(False)

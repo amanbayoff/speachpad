@@ -23,6 +23,7 @@ from speechpad.i18n import tr
 from speechpad.languages import guess_language
 from speechpad.smart import markup
 from speechpad.ui import theme
+from speechpad.ui.answer import reader
 from speechpad.ui.pages import LessonBar, progress
 from speechpad.ui.widgets import Card, Choice, Page, button, label, restyle, row, write
 
@@ -247,7 +248,8 @@ class FilesPage(Page):
         self.save_every = button(tr("Сохранить все в папку…"), self._save_every)
         result.add(row(self.name, None, self.state), row(self.format, self.look, self.formatting, None))
         result.add(self.text, self.view, LessonBar(app, "files"), self.sound, self.click)
-        result.add(row(self.kind, self.save, self.save_every, None))
+        self.reader = reader(app, lambda: self.item.text, lambda: self.item.path.name)
+        result.add(row(self.kind, self.save, self.save_every, None, self.reader))
         self.body.addWidget(result, 1)
 
         self._loading = False
@@ -321,6 +323,7 @@ class FilesPage(Page):
         self.save_every.setVisible(ready > 1)
         done = item is not None and item.state == DONE
         self.save.setEnabled(done)
+        self.reader.setEnabled(done)
         self.kind.setEnabled(done)
         self.text.setReadOnly(not done)
         for widget in (self.play, self.slider, self.click):

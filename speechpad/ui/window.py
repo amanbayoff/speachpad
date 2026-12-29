@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 from speechpad import APP_NAME, packs
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.ui import own_text, theme
+from speechpad.ui.ai_page import AiPage
+from speechpad.ui.answer import AnswerWindow
 from speechpad.ui.dialogs import NewsDialog, UpdateDialog, teach_new
 from speechpad.ui.files_page import FilesPage
 from speechpad.ui.frame import Dialog, Framed
@@ -35,14 +37,12 @@ from speechpad.ui.palette import Palette
 from speechpad.ui.settings_pages import (
     HOTKEY_MODES,
     AboutPage,
-    AiPage,
     DictationPage,
     HotkeysPage,
     LookPage,
     MicrophonePage,
     MicrophoneTest,
     ModelsPage,
-    SmartPage,
     StoragePage,
     WakePage,
     hotkey_field,
@@ -71,8 +71,7 @@ SETTINGS = [
     ("microphone", "Микрофон и звук", "mic", MicrophonePage),
     ("wake", "Слово пробуждения", "wave", WakePage),
     ("models", "Модели и память", "chip", ModelsPage),
-    ("smart", "Умное форматирование", "list", SmartPage),
-    ("ai", "Исправление ИИ", "spark", AiPage),
+    ("ai", "ИИ", "spark", AiPage),
     ("storage", "Хранение данных", "storage", StoragePage),
     ("look", "Вид и запуск", "look", LookPage),
     ("about", "О программе", "info", AboutPage),
@@ -170,8 +169,10 @@ class MainWindow(Framed, QMainWindow):
         return self.pages[index]
 
     def open(self, key: str) -> None:
-        """Show a page by its key."""
-        self._show_page(KEYS.index(key))
+        """Show a page by its key. `smart` is the part of the AI page that works without internet."""
+        if key in ("smart", "ai"):
+            self.page("ai").choose("offline" if key == "smart" else "online")
+        self._show_page(KEYS.index("ai" if key == "smart" else key))
 
     def _open_settings(self) -> None:
         if self.current < len(MAIN):
@@ -638,6 +639,9 @@ class Interface:
         app.rest_wanted.connect(self._rest)
         app.assist.page.connect(self._show_page)
         app.assist.word.connect(self._teach)
+        app.assist.talking.connect(self._talk)
+        app.assist.silent.connect(self._silent)
+        self.answers: dict = {}  # The windows of the tasks for an AI service.
         app.selection.own_text = own_text.find
         app.successor.ready.connect(self._successor_ready)
         self.about_to_rest = lambda: None
@@ -660,6 +664,7 @@ class Interface:
             return
         self._language = self.app.settings["ui_language"]
         self.app.assist.leave()
+        self.app.assist.end_all()
         old = self.window, self.floating, self.toast, self.palette
         place, shown, key = old[0].saveGeometry(), old[0].isVisible(), KEYS[old[0].current]
         self.tray.translate()
@@ -684,6 +689,13 @@ class Interface:
         if QApplication.activeModalWidget() is None:  # Else a question is waiting for its answer.
             self.window.show_front()
             self.window.open(key)
+
+    def _talk(self, talk) -> None:
+        self.answers[talk] = AnswerWindow(self.app, talk)
+        self.answers[talk].present()
+
+    def _silent(self, talk) -> None:
+        self.answers.pop(talk).finish()
 
     def _teach(self, word: str) -> None:
         if QApplication.activeModalWidget() is None:

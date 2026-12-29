@@ -26,7 +26,7 @@ class _Line(QWidget):
         super().__init__()
         self.page, self.action, app = page, action, page.app
         self.slot = action.slot or ACTION + action.id
-        title = tr(action.title)
+        title = action.name
         self.error = label("", "error", wrap=True)
         self.error.hide()
         self.field = hotkey_field(app, self.error, self.slot)

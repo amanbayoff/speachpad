@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from test_app import app, qt, say  # noqa: F401
 
-from speechpad import ai, export
+from speechpad import ai, connections, export, works
 from speechpad import app as app_module
 from speechpad.config import DEFAULTS, Settings
 from speechpad.files import DONE, EMPTY, FAILED, STOPPED, WAITING, WORKING, make_lines, save_all
@@ -47,7 +47,7 @@ def test_a_settings_file_of_an_older_version(tmp_path, monkeypatch):
     # What is new leaves the program as it was.
     assert settings["ui_language"] == "ru"
     assert settings["add_space"] and settings["restore_clipboard"] and settings["save_history"]
-    for key in ("duck_audio", "fillers_enabled", "snippet_variables", "ai_enabled"):
+    for key in ("duck_audio", "fillers_enabled", "snippet_variables", "ai_auto"):
         assert settings[key] is False
     assert settings["hotkey2"] == settings["hotkey_paste"] == ""
     assert settings["dictionary_enabled"] and settings["snippets_enabled"]
@@ -539,11 +539,21 @@ def service():
     server.shutdown()
 
 
+def connect(app, url, model="gemma3", **more):  # noqa: F811
+    """Connect a service as the page of the settings does it."""
+    connection = {"id": "c1", "name": "Ollama", "url": url, "model": model, "prompt": ""}
+    app.change(ai_connections=[connection], ai_main="c1", **more)
+    return connection
+
+
 def test_the_assistant_corrects_a_dictation(app, qt, service, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app_module.secret, "load", lambda: "sk-test")
+    monkeypatch.setattr(connections.secret, "load", lambda name="": ("sk-test", ai.origin(service.url)))
     say(app, "tuzatilgan matn")
     assert not service.seen  # Off by default: nothing is ever sent.
-    app.change(ai_enabled=True, ai_url=service.url, ai_model="gemma3")
+    connect(app, service.url)
+    say(app, "tuzatilgan matn")
+    assert not service.seen  # A connection alone sends nothing either.
+    app.change(ai_auto=True)
     say(app, "tuzatilgan matn")
     assert app.status == "correcting"
     assert app.in_use
@@ -558,15 +568,17 @@ def test_the_assistant_corrects_a_dictation(app, qt, service, monkeypatch):  # n
 
 @pytest.mark.parametrize("change", [{"code": 500}, {"code": 401}, {"code": 302}, {"answer": ""},
                                     {"answer": "x" * 5000}, {"answer": 5}])  # fmt: skip
-def test_without_an_answer_the_text_stays(app, qt, service, change):  # noqa: F811
+def test_without_an_answer_the_text_stays(app, qt, service, change, monkeypatch):  # noqa: F811
     for name, value in change.items():
         setattr(service, name, value)
-    app.change(ai_enabled=True, ai_url=service.url, ai_model="gemma3")
+    connect(app, service.url, ai_auto=True)
+    monkeypatch.setattr(works, "AGAIN_MS", 1)
     say(app, "asl matn")
     until(qt, lambda: app.status != "correcting")
     assert app.last.text == "Asl matn"
     assert "ИИ не исправил" in app.notices[-1]
-    assert len(service.seen) == 1  # A redirect is not followed.
+    # A redirect is not followed, and only a broken service is asked once more.
+    assert len(service.seen) == (2 if change.get("code") == 500 else 1)
 
 
 @pytest.mark.parametrize("url", ["http://example.com/v1", "ftp://127.0.0.1", "https://", "", "https://a@b.com/v1",

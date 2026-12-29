@@ -295,7 +295,7 @@ LONG = "\n Bugun bozorga bordim non va sut oldim keyin uyga qaytdim va ovqat pis
 
 def test_the_selected_text_is_formatted(app, qt, program):  # noqa: F811
     program.selected = LONG
-    app.change(ai_enabled=True, ai_model="x", smart_always=True)
+    app.change(ai_auto=True, smart_always=True)
     run(app, qt, "format")
     assert app.status == "formatting" and app.in_use and clipboard() == "mine"  # The model needs its time.
     (number, text, lang, *_), options = program.asked[0]
@@ -305,7 +305,7 @@ def test_the_selected_text_is_formatted(app, qt, program):  # noqa: F811
     text, html, saved = program.pasted[-1]
     assert text == "\n Bugun bozorga bordim.\n\nUyga qaytdim. \n"  # Around it all stays, and no space is added.
     assert html == "<p>Bugun bozorga bordim.</p><p>Uyga qaytdim.</p>" and saved == "mine"
-    assert app.status != "formatting" and not app.in_use and not app._corrections
+    assert app.status != "formatting" and not app.in_use and not app._pending
 
 
 def test_formatting_that_ends_without_a_text(app, qt, program):  # noqa: F811

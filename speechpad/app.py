@@ -12,7 +12,7 @@ import psutil
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from speechpad import VERSION, ai, audio, i18n, packs, updater
+from speechpad import VERSION, ai, audio, connections, i18n, packs, tasks, updater, works
 from speechpad.assist import Assist
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
@@ -29,12 +29,13 @@ from speechpad.selection import FORMAT, Selection
 from speechpad.smart import markup, prompts, service
 from speechpad.smart.batch import DONE, FAILED, FIRST, NONE, Batch, Job
 from speechpad.smart.engine import MIN_WORDS
+from speechpad.tasks import Task
 from speechpad.text.commands import INSERT, apply_dictionary, whole_command
 from speechpad.text.learn import MAX_REJECTED, Lesson, lessons
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
 from speechpad.text.wordlist import MAX_WORDS
-from speechpad.win import autostart, desktop, secret, tray, volume
-from speechpad.win.hotkey import ACTION, MOST_ACTIONS, SELECTED, SLOTS, Hotkey, parse
+from speechpad.win import autostart, desktop, tray, volume
+from speechpad.win.hotkey import ACTION, MOST_ACTIONS, RECORDING, SELECTED, SLOTS, Hotkey, parse
 
 log = logging.getLogger(__name__)
 MIN_SECONDS = 0.3
@@ -52,6 +53,7 @@ class _Job:
     settings: dict = field(default_factory=dict)  # The common settings with those of the program or the hotkey.
     done: object = None  # A test recording gives its text and a note to this function and to nobody else.
     smart: bool = False  # The text is formatted before it is inserted.
+    task: Task | None = None  # What an AI service does with the text before it is inserted.
     commands_only: bool = False  # After the wake phrase nothing but a voice command is carried out.
 
 
@@ -64,13 +66,14 @@ class _Typed:
 
 @dataclass
 class _Pending:
-    """A text that is being formatted, or that waits because an earlier one is."""
+    """A text that is being formatted or sent to a service, or that waits because an earlier one is."""
 
     job: _Job
     result: object
     row: int = 0  # Its place in the history: the plain text is saved before anything can go wrong.
     ready: bool = False
     blocks: list = field(default_factory=list)
+    work: works.Work | None = None  # The request to a service.
 
 
 @dataclass
@@ -79,7 +82,8 @@ class Last:
 
     text: str = ""
     blocks: list = field(default_factory=list)  # The same text with its formatting.
-    plain: str = ""  # What was dictated, when the text is a formatted one.
+    plain: str = ""  # What was dictated, when the text is another one.
+    changed: bool = False  # A service has written the text: then the dictated one cannot take its place.
     at: datetime | None = None
     row: int = 0
     lang: str = ""
@@ -118,7 +122,7 @@ class App(QObject):
         self.hotkey = Hotkey()
         self.ducker = volume.Ducker()
         self.player = Player()
-        self.assistant = ai.Assistant()
+        self.works = works.Works(self, ai.Assistant())
         self.formatter = service.Formatter()
         self.selection = Selection(self)
         self.assist = Assist(self)
@@ -139,7 +143,6 @@ class App(QObject):
         self._held = False  # The recording lasts as long as the hotkey is held.
         self._again: dict[int, tuple[int, str]] = {}
         self._pending: dict[int, _Pending] = {}  # In the order in which they were dictated.
-        self._corrections: dict[int, tuple] = {}  # Texts that wait for the answer of the assistant.
 
         self.engine.state_changed.connect(self._on_engine_state)
         self.engine.result.connect(self._on_result)
@@ -155,7 +158,7 @@ class App(QObject):
         self.hotkey.selected.connect(self.selection.start)
         self.hotkey.menu.connect(self.assist.open)
         self.hotkey.action.connect(self.assist.press)
-        self.assistant.done.connect(self._on_corrected)
+        self.works.changed.connect(self._on_work)
         self.formatter.done.connect(self._on_formatted)
         self.batch.changed.connect(self._on_batch)
         self.formatter.state_changed.connect(self._on_formatter_state)
@@ -194,7 +197,7 @@ class App(QObject):
             return "loading" if self.engine.state == LOADING else "working"
         if self.formatting or self.selection.formatting:
             return "formatting"
-        if self._corrections:
+        if self.asking:
             return "correcting"
         if self.engine.state == LOADING:
             return "loading"
@@ -203,7 +206,12 @@ class App(QObject):
     @property
     def recognising(self) -> bool:
         """Whether a dictated text is still going to be inserted."""
-        return bool(self._jobs or self._pending or self._corrections)
+        return bool(self._jobs or self._pending)
+
+    @property
+    def dictating(self) -> bool:
+        """Whether somebody speaks or the speech is being recognised: the work of a service waits then."""
+        return self.recording or bool(self._jobs)
 
     def toggle(self) -> None:
         """The big button: start or stop."""
@@ -220,6 +228,20 @@ class App(QObject):
     def _on_smart_hotkey(self) -> None:
         self._on_hotkey(smart=True)
 
+    def speak(self, language: str = "", key: bool = True) -> None:
+        """Record a text that is inserted in another language. `key`: its hotkey was pressed, else the menu was used."""
+        if self.recording:
+            self.stop_recording()
+            return
+        task = self.translation(language)
+        held = key and self.settings["hotkey_mode"] == "hold"
+        self._held = self.start_recording(task=task) and held
+
+    def translation(self, language: str = "") -> Task:
+        """Return the task to translate what is said, without a wish into the language that was used last."""
+        language = language or self.settings["ai_language_last"] or self.settings["ai_languages"][0]
+        return Task(tasks.SPEAK, language=language)
+
     def escape(self) -> None:
         """Forget the recording, or stop the formatting: a dictated text comes plain, a selected one stays as it is."""
         if self.recording:
@@ -228,6 +250,17 @@ class App(QObject):
             self.selection.cancel()
         else:
             self.cancel_formatting()
+
+    def _automatic(self) -> Task | None:
+        """Return what a service has to do with every dictation, when the person wants that."""
+        s = self.settings
+        if not s["ai_auto"]:
+            return None
+        name = s["ai_auto_action"]
+        if name in tasks.AUTO:
+            return Task(name)
+        own = next((row for row in s["ai_actions"] if tasks.OWN + row["id"] == name), None)
+        return Task(name, own["prompt"]) if own else None
 
     def profile(self, window: int) -> dict | None:
         """Return the profile of the program that owns a window."""
@@ -243,6 +276,8 @@ class App(QObject):
             wishes.append((profile["language"], profile["output"], profile["alphabet"]))
             if profile.get("smart"):
                 result["smart_always"] = profile["smart"] == "always"
+                if result["smart_always"]:  # The wish for one program is stronger than the one for all dictations.
+                    result["ai_auto"] = False
         if second:
             wishes.append((self.settings["hotkey2_language"], self.settings["hotkey2_output"], ""))
         for language, output, alphabet in wishes:
@@ -256,14 +291,18 @@ class App(QObject):
                 result["uz_alphabet"] = alphabet
         return result
 
-    def start_recording(self, done=None, second: bool = False, handoff=None, smart: bool = False) -> bool:
+    def start_recording(self, done=None, second: bool = False, handoff=None, smart: bool = False, task=None) -> bool:
         """Turn the microphone on. The model loads at the same time if it is not in memory.
 
         A test recording (with `done`) also works without a model: then it checks only the microphone.
-        `handoff` is a recording that the background program has started already. `smart` is the wish to format this one.
+        `handoff` is a recording that the background program has started already. `smart` is the wish to format this one,
+        `task` what a service has to do with it. A text gets only one of both: first what the pressed hotkey says, then
+        the profile of the program, then the automatic action, and at last the formatting of all dictations.
         """
         if self.recording:
             return False
+        if done is None and handoff is None and self.assist.hears:  # The window of a task is in front.
+            done = self.assist.hears()
         ready = self.engine.model_ready
         if not ready and not done:
             self.model_needed.emit()
@@ -273,12 +312,16 @@ class App(QObject):
         window = handoff.window if handoff else self.assist.leave() or desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
-        smart = (smart or chosen["smart_always"]) and not done
+        if done or smart:
+            task = None
+        elif task is None and chosen["ai_auto"]:
+            task = self._automatic()
+        smart = (smart or chosen["smart_always"]) and not done and task is None
         if smart and not service.ready():
             smart = False
             self.notice.emit(tr("Модель форматирования не загружена, будет вставлен обычный текст"), "warning")
             self.smart_model_needed.emit()
-        self._target = _Job(window=window, done=done, settings=chosen, smart=smart)
+        self._target = _Job(window=window, done=done, settings=chosen, smart=smart, task=task)
         try:
             if handoff:
                 self.recorder.adopt(handoff)
@@ -315,7 +358,9 @@ class App(QObject):
         self.hotkey.pressed_before(self.key(handoff.slot))
         log.info("Taken over from the background program: %s", handoff.state)
         if handoff.state == "recording" and not self.recording and self.engine.model_ready:
-            self.start_recording(second=second, handoff=handoff, smart=smart)
+            spoken = handoff.slot.removeprefix(ACTION) in RECORDING
+            task = self.translation() if spoken else None
+            self.start_recording(second=second, handoff=handoff, smart=smart, task=task)
             self._held = handoff.held
             if handoff.end == "cancel":
                 self.cancel_recording()
@@ -333,6 +378,10 @@ class App(QObject):
             self.assist.open()
         elif handoff.state == "action":
             self.assist.press(handoff.slot.removeprefix(ACTION))
+        elif handoff.slot.startswith(ACTION):
+            if not self.recording and handoff.end != "cancel":
+                self.speak()
+                self._held = self.recording and handoff.held
         elif not self.recording and handoff.end != "cancel":
             # Without a model this shows what is missing. Else the microphone did not open there: here it says why.
             self._held = self.start_recording(second=second, smart=smart) and handoff.held
@@ -550,9 +599,8 @@ class App(QObject):
             self.selection.start(FORMAT, job.window)
         elif result.text and job.smart and not result.saved:
             self._format(number, job, result)
-        elif result.text and self.settings["ai_enabled"] and self.settings["ai_model"] and not result.saved:
-            self._corrections[number] = (job, result)
-            self.assistant.ask(number, result.text, self.settings, secret.load())
+        elif result.text and job.task and not result.saved:
+            self._send(number, job, result)
         elif result.text:
             self._deliver_in_turn(number, job, result)
         elif result.saved:
@@ -561,23 +609,56 @@ class App(QObject):
             self.notice.emit(tr("Речь не распознана"), "info")
         self.status_changed.emit()
 
-    def _on_corrected(self, number: int, text: str, problem: str) -> None:
-        waiting = self._corrections.pop(number, None)
-        if waiting is None:
+    # AI services -------------------------------------------------------------------------------
+
+    @property
+    def asking(self) -> bool:
+        """Whether a dictated text waits for the answer of a service."""
+        return any(p.work and not p.ready for p in self._pending.values())
+
+    def _send(self, number: int, job: _Job, result) -> None:
+        """Send a dictated text to the service that the person has chosen for this."""
+        name = job.task.action
+        connection = connections.for_action(self.settings, name)
+        try:
+            if connection is None:
+                raise ai.AiError(tr("не выбрано подключение. Выберите его в «Настройки → ИИ»"))
+            work = self.works.start(job.task, result.text, connection, urgent=True)
+        except ai.AiError as error:
+            self._deliver_in_turn(number, job, result)
+            self._tell_ai_problem(job.task, str(error))
             return
-        job, result = waiting
-        result.text = text
-        self._deliver_in_turn(number, job, result)
+        pending = self._pending[number] = _Pending(job, result, work=work)
+        pending.row = self._remember(job, result)
+        self._watch_escape()
+
+    def _on_work(self, work: works.Work) -> None:
+        pending = next((p for p in self._pending.values() if p.work is work), None)
+        if pending is None or pending.ready or work.open or self._closed:  # The history has what was said.
+            return
+        pending.ready = True
+        problem = work.problem
+        if work.state == works.DONE and not work.result.strip():
+            problem = tr("сервис ничего не ответил")
+        if work.state == works.DONE and not problem:
+            pending.blocks = markup.paragraphs(work.result)
+        self._flush()
         if problem:
-            self.notice.emit(tr("ИИ не исправил текст: {problem}. Вставлен обычный текст.", problem=problem), "warning")
-        self.status_changed.emit()
+            self._tell_ai_problem(work.task, problem)
+
+    def _tell_ai_problem(self, task: Task, problem: str) -> None:
+        if task.translates:
+            text = tr("ИИ не перевёл текст: {problem}. Вставлен текст без перевода.", problem=problem.rstrip("."))
+        else:
+            text = tr("ИИ не исправил текст: {problem}. Вставлен обычный текст.", problem=problem.rstrip("."))
+        self.notice.emit(text, "warning")
 
     # Offline formatting ------------------------------------------------------------------------
 
     @property
     def formatting(self) -> bool:
         """Whether a text is being formatted."""
-        return any(not p.ready for p in self._pending.values())
+        return any(not p.ready and not p.work for p in self._pending.values())
 
     def _reserved_vram(self) -> int:
         """Video memory for speech recognition when it is not loaded yet but will want the card."""
@@ -631,7 +712,7 @@ class App(QObject):
         pending = self._pending.get(number)
         self._restart_unload_timer()
         self._tell_gpu_problem()
-        if pending is None or pending.ready:  # Cancelled, or a trial of the settings page.
+        if pending is None or pending.ready or pending.work:  # Cancelled, or a trial of the settings page.
             return
         pending.ready = True
         if outcome:
@@ -670,14 +751,20 @@ class App(QObject):
 
     def cancel_formatting(self) -> None:
         """Insert the plain texts at once."""
-        if not self.formatting:
+        formatting, asking = self.formatting, self.asking
+        if not formatting and not asking:
             return
         self.formatter.cancel(set(self._pending))
         for pending in self._pending.values():
-            pending.ready = True
+            pending.ready = True  # Before the request is stopped: its end must not insert anything.
+            if pending.work:
+                self.works.cancel(pending.work)
         log.info("Formatting cancelled")
         self._flush()
-        self.notice.emit(tr("Форматирование отменено, вставлен обычный текст"), "info")
+        if asking:
+            self.notice.emit(tr("Запрос к ИИ отменён, вставлен обычный текст"), "info")
+        else:
+            self.notice.emit(tr("Форматирование отменено, вставлен обычный текст"), "info")
 
     def _deliver_in_turn(self, number: int, job: _Job, result) -> None:
         """Type a text, but not before the texts that were dictated earlier."""
@@ -690,13 +777,13 @@ class App(QObject):
         """Type the texts whose turn has come."""
         while self._pending and (first := next(iter(self._pending.values()))).ready:
             del self._pending[next(iter(self._pending))]
-            self._deliver(first.job, first.result, first.blocks, first.row)
+            self._deliver(first.job, first.result, first.blocks, first.row, first.work is not None)
         self.formatting_changed()
 
     def formatting_changed(self) -> None:
         """Take or release Esc and show the state."""
         self._watch_escape()
-        if not (self.formatting or self.selection.formatting or self.recording):
+        if not (self.formatting or self.asking or self.selection.formatting or self.recording):
             self.hotkey.release_escape()
         self.status_changed.emit()
 
@@ -711,7 +798,7 @@ class App(QObject):
 
     def _watch_escape(self) -> None:
         """While a text is being formatted Esc stops that."""
-        formatting = self.formatting or self.selection.formatting
+        formatting = self.formatting or self.asking or self.selection.formatting
         if formatting and not self.recording and self.settings["escape_cancels"]:
             self.hotkey.watch_escape()
 
@@ -735,12 +822,13 @@ class App(QObject):
             self.notice.emit(tr("История не сохранена. Проверьте свободное место на диске."), "warning")
         return row
 
-    def _deliver(self, job: _Job, result, blocks: list | None = None, row: int | None = None) -> None:
+    def _deliver(self, job: _Job, result, blocks: list | None = None, row: int | None = None, changed=False) -> None:
         """Type a finished text and remember it. A `row` means that the plain text is in the history already."""
         blocks = blocks or []
         text = markup.to_plain(blocks) if blocks else result.text
         self.last.text, self.last.at, self.last.lang = text, datetime.now(), result.lang
         self.last.blocks, self.last.plain = blocks, result.text if blocks else ""
+        self.last.changed = changed and bool(blocks)
         self._type(text, job.window, *([blocks] if blocks else []))
         if row is None:
             row = self._remember(job, result)
@@ -773,7 +861,8 @@ class App(QObject):
         with_shift = profile is not None and profile["paste"] == "ctrl_shift_v"
         formatted = markup.structured(blocks or [])
         if formatted and (with_shift or desktop.is_terminal(now)):  # A terminal would run every line as a command.
-            text, formatted = self.last.plain or " ".join(text.split()), False
+            plain = "" if self.last.changed else self.last.plain
+            text, formatted = plain or " ".join(text.split()), False
         html = markup.to_html(blocks) if formatted else ""
         if self.settings["add_space"] and not text.endswith("\n"):
             text += "\n" if html else " "  # The next phrase continues after a space or in a new paragraph.
@@ -898,6 +987,7 @@ class App(QObject):
         self.history_changed.emit()
 
     def _show_last(self, text: str, blocks: list, plain: str) -> None:
+        self.last.changed = self.last.changed and bool(blocks)
         self.last.text, self.last.blocks, self.last.plain = text, blocks, plain
 
     def _on_file_done(self, number: int, words: list, _seconds: float) -> None:
@@ -1069,7 +1159,8 @@ class App(QObject):
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        busy = self.engine.busy or self.files.busy or self.selection.busy or self.batch.busy or self.assist.busy
+        busy = self.engine.busy or self.files.busy or self.selection.busy or self.batch.busy
+        busy = busy or self.assist.busy or self.works.busy
         return self.recording or self.recognising or busy
 
     def _on_engine_state(self, state: str) -> None:
@@ -1238,11 +1329,18 @@ class App(QObject):
         # Nor may it turn on a microphone that always listens, or the formatting with its large model.
         keep = {k: v for k, v in self.settings.items() if k.startswith(("ai_", "wake_", "smart_"))}
         keep["wizard_done"] = self.settings["wizard_done"]
+        # No key of a stranger may send a text either.
+        own_keys = [r for r in self.settings["hotkey_actions"] if _sends(r["action"])]
         formatted = {p["exe"].lower() for p in self.settings["profiles"] if p.get("smart") == "always"}
         self.settings.import_from(path)
         for profile in self.settings["profiles"]:
             if profile["smart"] == "always" and profile["exe"].lower() not in formatted:
                 profile["smart"] = ""
+        taken = {parse(r["key"]) for r in own_keys}
+        others = [
+            r for r in self.settings["hotkey_actions"] if not _sends(r["action"]) and parse(r["key"]) not in taken
+        ]
+        keep["hotkey_actions"] = (own_keys + others)[:MOST_ACTIONS]
         self.settings.change(**keep)
         self._cleaned = None  # The file may bring other limits for the history: they count from the next text on.
         i18n.set_language(self.settings["ui_language"])
@@ -1256,6 +1354,7 @@ class App(QObject):
 
     def started(self) -> None:
         """Called once the window exists."""
+        connections.move_old_key(self.settings)
         self._take_hotkeys()
         if self.settings["load"] == "start":
             self.load_model()
@@ -1307,6 +1406,7 @@ class App(QObject):
             return
         self._closed = True
         self._rest_timer.stop()
+        self.works.stop_all()
         self.formatter.close()
         self.wake.stop()
         self.recorder.stop()
@@ -1321,6 +1421,11 @@ class App(QObject):
                 self._remember(pending.job, pending.result)
         self.engine.unload(wait=True)
         self.history.close()
+
+
+def _sends(action: str) -> bool:
+    """Whether an action of the menu gives a text to a service."""
+    return action.startswith(("ai.", tasks.OWN))
 
 
 def megabytes(size: float) -> str:

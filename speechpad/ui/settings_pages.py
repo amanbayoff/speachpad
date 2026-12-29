@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -19,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from speechpad import APP_NAME, VERSION, ai, audio, packs, updater, wake_words
+from speechpad import APP_NAME, VERSION, audio, packs, updater, wake_words
 from speechpad.app import megabytes
 from speechpad.engine.gpu import gpu_info, gpu_problem
 from speechpad.i18n import UI_LANGUAGES, tr
@@ -27,12 +26,11 @@ from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir, models_folder
 from speechpad.smart import markup, prompts, service
 from speechpad.smart.engine import MIN_WORDS
-from speechpad.text import snippets
 from speechpad.ui import theme
 from speechpad.ui.dialogs import confirm
 from speechpad.ui.frame import Dialog
 from speechpad.ui.widgets import Card, Choice, HotkeyEdit, Page, Toggle, button, label, restyle, row, write
-from speechpad.win import autostart, secret
+from speechpad.win import autostart
 
 log = logging.getLogger(__name__)
 KEEP = [(1, "1 день"), (7, "7 дней"), (30, "30 дней"), (90, "90 дней"), (0, "Всегда")]
@@ -927,7 +925,8 @@ class SmartPage(SettingsPage):
         self.error = error
         self.both = label(
             tr(
-                "Включено и «Исправление ИИ». Для записи с форматированием работает только форматирование, без интернета."
+                "Включена и автоматическая обработка ИИ. К одному тексту применяется что-то одно: сначала решает нажатая "
+                "клавиша, затем профиль программы, затем ИИ, и только потом «Всегда форматировать»."
             ),
             "muted",
             wrap=True,
@@ -1024,7 +1023,7 @@ class SmartPage(SettingsPage):
         s = self.app.settings
         self.key.show_value(s["smart_hotkey"])
         self.off.setVisible(bool(s["smart_hotkey"]))
-        self.both.setVisible(s["ai_enabled"] and (s["smart_always"] or bool(s["smart_hotkey"])))
+        self.both.setVisible(s["ai_auto"] and (s["smart_always"] or bool(s["smart_hotkey"])))
         self.pack.refresh()
         self._show_state()
         self._show_device()
@@ -1036,119 +1035,6 @@ class SmartPage(SettingsPage):
 
     def _stop(self) -> None:
         self.app.formatter.cancel({self._asked})
-
-
-class AiPage(SettingsPage):
-    """The optional correction by a language model."""
-
-    def __init__(self, app):
-        super().__init__(app, tr("Исправление ИИ"))
-        hint = tr(
-            "Необязательно. Программа распознаёт речь без интернета и без этой функции. Если её включить, готовый "
-            "текст каждой диктовки отправляется в выбранный сервис, и он исправляет ошибки. Ollama работает на вашем "
-            "компьютере, текст никуда не уходит. Сервис в интернете видит ваш текст и берёт плату по своему тарифу."
-        )
-        self.body.addWidget(label(hint, "muted", wrap=True))
-        card = self.group(tr("Подключение"))
-        self.toggle(
-            card,
-            "ai_enabled",
-            tr("Исправлять текст с помощью ИИ"),
-            tr("Если сервис не отвечает, вставляется обычный текст. Фрагменты и файлы не отправляются"),
-        )
-        self.service = Choice([*ai.SERVICES, ("", tr("Другой сервис"))], None, self._service, 250)
-        card.setting(tr("Сервис"), self.service, tr("Подходит любой сервис, совместимый с OpenAI"))
-        self.url = self._field(card, "ai_url", tr("Адрес"), tr("https:// или этот компьютер, http://127.0.0.1"))
-        self.model = self._field(card, "ai_model", tr("Модель"), tr("Название модели, например gemma3 или gpt-4o-mini"))
-        self.key = QLineEdit(echoMode=QLineEdit.EchoMode.Password, maxLength=secret.MAX_LENGTH)
-        self.key.setFixedWidth(250)
-        self.key.setEnabled(secret.available())
-        self.key.editingFinished.connect(self._save_key)
-        hint = tr("Хранится в диспетчере учётных данных Windows, а не в файле настроек. Для Ollama не нужен")
-        card.setting(tr("Ключ API"), self.key, hint)
-        self.drop = button(tr("Удалить ключ"), self._drop_key)
-        self.test = button(tr("Проверить"), self._test, primary=True)
-        self.state = label("", "muted", wrap=True)
-        card.add(row(self.test, self.drop, None), self.state)
-        card = self.group(tr("Указания для ИИ"))
-        self.prompt = QPlainTextEdit(tabChangesFocus=True)
-        self.prompt.setPlaceholderText(ai.PROMPT)
-        self.prompt.setFixedHeight(110)
-        self.prompt.setAccessibleName(tr("Указания для ИИ"))
-        card.add(label(tr("Оставьте пустым, чтобы ИИ только исправлял ошибки и не менял смысл."), "muted", wrap=True))
-        card.add(self.prompt, row(button(tr("Сохранить"), self._save_prompt), None))
-        self.body.addStretch(1)
-        self._asked = 0
-        app.assistant.done.connect(self._answer)
-        self.refresh()
-
-    def _field(self, card: Card, key: str, title: str, hint: str) -> QLineEdit:
-        field = QLineEdit(maxLength=500)
-        field.setFixedWidth(250)
-        field.editingFinished.connect(lambda: self._change(key, field.text().strip()))
-        card.setting(title, field, hint)
-        return field
-
-    def _change(self, key: str, value: str) -> None:
-        if value != self.app.settings[key]:
-            self.app.change(**{key: value})
-
-    def _service(self, url: str) -> None:
-        if url:
-            self.app.change(ai_url=url)
-        else:
-            self.url.setFocus()
-            self.url.selectAll()
-
-    def _save_key(self) -> None:
-        if value := self.key.text().strip():
-            self.key.clear()
-            good = secret.save(value)
-            self.state.setText(tr("Ключ сохранён") if good else tr("Windows не сохранила ключ"))
-            self.shown()
-
-    def _drop_key(self) -> None:
-        secret.save("")
-        self.state.setText(tr("Ключ удалён"))
-        self.shown()
-
-    def _save_prompt(self) -> None:
-        self._change("ai_prompt", self.prompt.toPlainText().strip()[: snippets.MAX_TEXT])
-
-    def _test(self) -> None:
-        try:
-            ai.address(self.app.settings["ai_url"])
-        except ai.AiError as error:
-            self.state.setText(str(error))
-            return
-        if not self.app.settings["ai_model"]:
-            self.state.setText(tr("Напишите название модели"))
-            return
-        self._asked -= 1  # Dictations have positive numbers.
-        self.test.setEnabled(False)
-        self.state.setText(tr("Проверка…"))
-        self.app.assistant.ask(self._asked, "привет мир это проверка", self.app.settings, secret.load())
-
-    def _answer(self, number: int, text: str, problem: str) -> None:
-        if number == self._asked:
-            self.test.setEnabled(True)
-            text = tr("Не работает: {problem}", problem=problem) if problem else tr("Работает: {text}", text=text)
-            self.state.setText(text)
-
-    def refresh(self) -> None:
-        """Show the settings."""
-        super().refresh()
-        s = self.app.settings
-        self.service.select(s["ai_url"] if s["ai_url"] in dict(ai.SERVICES) else "")
-        self.url.setText(s["ai_url"])
-        self.model.setText(s["ai_model"])
-        self.prompt.setPlainText(s["ai_prompt"])
-
-    def shown(self) -> None:
-        """Look whether there is a key."""
-        saved = bool(secret.load())
-        self.drop.setEnabled(saved)
-        self.key.setPlaceholderText(tr("Ключ сохранён") if saved else tr("Вставьте ключ"))
 
 
 class AboutPage(SettingsPage):

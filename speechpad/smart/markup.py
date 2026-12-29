@@ -327,6 +327,12 @@ def structured(blocks: list[Block]) -> bool:
     return len(blocks) > 1 or len(blocks) == 1 and len(blocks[0].lines) > 1
 
 
+def paragraphs(text: str) -> list[Block]:
+    """Return a text that somebody else has written as it is, one block for each paragraph."""
+    parts = (part.strip("\n") for part in re.split(r"\n[ \t]*\n", text.strip().replace("\r\n", "\n")))
+    return [Block(TEXT, part.split("\n")) for part in parts if part.strip()]
+
+
 def to_plain(blocks: list[Block]) -> str:
     """Return the text without any signs of formatting, for programs that know only plain text."""
     parts = []

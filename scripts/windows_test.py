@@ -6,7 +6,9 @@ update, setup-says <text> (with a setup as the program)
 """
 
 import base64
+import contextlib
 import ctypes
+import http.server
 import io
 import json
 import os
@@ -15,6 +17,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 import tkinter
 from pathlib import Path
@@ -631,7 +634,7 @@ def frame() -> None:
     check("with the same size", inside() == moved, (inside(), moved))
     click(main, "Настройки")
     names = ("Диктовка", "Горячие клавиши", "Языки и текст", "Команды и словарь", "Профили программ", "Микрофон и звук",
-             "Модели и память", "Исправление ИИ", "Хранение данных", "О программе", "Вид и запуск")  # fmt: skip
+             "Модели и память", "ИИ", "Хранение данных", "О программе", "Вид и запуск")  # fmt: skip
     for name in names:
         click(main, name, "CheckBox")
         check(f"the page «{name}» opens", wait(lambda name=name: says(main, name), 5) is not None)
@@ -880,7 +883,7 @@ def smart() -> None:
     start(SPEECHPAD_FAKE_MIC=long)
     main = window()
     click(main, "Настройки")
-    click(main, "Умное форматирование", "CheckBox")
+    click(main, "ИИ", "CheckBox")
     check("the page of the settings", wait(lambda: says(main, "Модель форматирования"), 10) is not None)
     time.sleep(1)
     picture("smart-settings")
@@ -1423,6 +1426,8 @@ def menu() -> None:
     check("nothing works while nobody uses the program", cost < 1.0, f"{cost} %")
     stop_all()
 
+    _service(target, shown, put, back)
+
     # Only the small program is there.
     log = DATA / "speechpad.log"
     log.unlink(missing_ok=True)
@@ -1443,6 +1448,113 @@ def menu() -> None:
     settings(hotkey_menu="", hotkey_actions=[], snippets=[], unload_minutes=15)
     target.root.destroy()
     stop_all()
+
+
+class Service:
+    """A made-up AI service on this computer. It keeps what it was asked and answers in capital letters."""
+
+    def __init__(self):
+        self.seen: list[dict] = []
+        self.slow = threading.Event()  # Set: the answer does not come.
+        service = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                service.seen.append(body)
+                while service.slow.is_set():
+                    time.sleep(0.1)
+                text = "SALOM DUNYO" if "salom dunyo" in body["messages"][-1]["content"] else "BOSHQA"
+                choice = {"message": {"content": text}, "finish_reason": "stop"}
+                answer = json.dumps({"choices": [choice]}).encode()
+                with contextlib.suppress(OSError):  # The program has cancelled it.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(answer)))
+                    self.end_headers()
+                    self.wfile.write(answer)
+
+            def log_message(self, *_) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
+
+
+ANSWER_TITLE = "SpeechPad: ИИ"
+
+
+def _service(target: Target, shown: Menu, put, back) -> None:
+    """The other part of the menu, with a service on this computer: the answer waits until the person uses it."""
+    service = Service()
+    row = {"id": "fake", "name": "Sinov", "url": service.url, "model": "fake", "prompt": ""}
+    settings(ai_connections=[row], ai_main="fake")
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+
+    def handle() -> int:
+        found = USER.FindWindowW(None, ANSWER_TITLE)
+        return found if found and USER.IsWindowVisible(found) else 0
+
+    def answer():
+        """Wait for the window of the answer. It must have the keyboard."""
+        check("the window of the answer", target.until(handle, 10) >= 0)
+        check("it has the keyboard", target.until(lambda: USER.GetForegroundWindow() == handle(), 5) >= 0)
+        return Desktop(backend="uia").window(handle=handle())
+
+    def ready() -> bool:
+        fields = answer().descendants(control_type="Edit")
+        return any("SALOM DUNYO" in (f.window_text() or "") or "SALOM DUNYO" in f.get_value() for f in fields)
+
+    def gone(name: str) -> None:
+        check(f"the window is closed: {name}", target.until(lambda: not handle(), 5) >= 0)
+        front = lambda: USER.GetForegroundWindow() == int(target.root.wm_frame(), 16)  # noqa: E731
+        check(f"the other program is in front: {name}", target.until(front, 5) >= 0)
+
+    put("salom dunyo", "Boshi ", " oxiri.")
+    target.until(lambda: False, 1)
+    check("nothing was sent before the choice", not service.seen)
+    shown.open()
+    check("nothing is sent while the menu is open", not service.seen)
+    shown.search("Исправить ошибки")
+    check("the answer is shown", bool(wait(ready, 15)))
+    picture("answer")
+    check("the text waits for the person", target.text() == "Boshi salom dunyo oxiri.", target.text())
+    sent = json.dumps(service.seen, ensure_ascii=False)
+    check("only the selected text was sent", len(service.seen) == 1 and "Boshi" not in sent and "oxiri" not in sent)
+    shown.type("enter")
+    took = target.until(lambda: target.text() == "Boshi SALOM DUNYO oxiri.", 10)
+    check("Enter replaces the selected text", took >= 0, target.text())
+    gone("the answer is used")
+    back("the answer is used")
+
+    put("salom dunyo")
+    shown.open()
+    shown.search("Исправить ошибки")
+    check("the second answer is shown", bool(wait(ready, 15)))
+    shown.type("esc")
+    gone("Esc")
+    check("Esc changes nothing here either", target.text() == "salom dunyo", target.text())
+    back("Esc on an answer")
+
+    service.slow.set()
+    shown.open()
+    shown.search("Исправить ошибки")
+    check("the third request is on its way", target.until(lambda: len(service.seen) == 3, 10) >= 0)
+    answer()
+    shown.type("esc")
+    gone("a request is cancelled")
+    service.slow.clear()
+    target.until(lambda: False, 1.5)
+    check("a late answer changes nothing", target.text() == "salom dunyo" and not handle(), target.text())
+    back("a cancelled request")
+    text = log_text()
+    check("the texts are not in the log", "salom dunyo" not in text and "SALOM DUNYO" not in text)
+    stop_all()
+    settings(ai_connections=[], ai_main="")
+    service.server.shutdown()
 
 
 _NEWEST = "SELECT text, plain FROM history WHERE blocks IS NOT NULL AND id = (SELECT MAX(id) FROM history)"

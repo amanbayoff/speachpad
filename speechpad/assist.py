@@ -1,16 +1,18 @@
 """Behind the menu that opens above any program: what is offered there, and what happens when something is chosen."""
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from speechpad import actions
+from speechpad import actions, connections, talk, tasks
 from speechpad.actions import ONLINE
 from speechpad.history import blocks_of
 from speechpad.i18n import tr
 from speechpad.selection import ALPHABET, CASE, FORMAT, Place
 from speechpad.smart import service
+from speechpad.talk import Talk
 from speechpad.text import snippets
 from speechpad.win import desktop
 
@@ -47,12 +49,18 @@ class Assist(QObject):
     closed = Signal()  # The menu has to go.
     page = Signal(str)  # A page of the main window is wanted.
     word = Signal(str)  # A word for the dictionary.
+    talking = Signal(object)  # A task for an AI service has begun: a `Talk`.
+    silent = Signal(object)  # It has ended.
 
     def __init__(self, app):
         super().__init__(app)
         self._app = app
         self.place = Place()
         self.shown = False  # Whether the menu is open.
+        self._offered = False  # It was opened already while the text may still come.
+        self.talk: Talk | None = None  # The task from the menu whose window is open.
+        self.readings: list[Talk] = []  # The tasks with whole recordings: they may last long and disturb nobody.
+        self.hears: Callable | None = None  # Gives the receiver of a dictation while a field of ours wants it.
         self._inside = ""
         self._next = None  # What to do as soon as nobody waits for the clipboard any more.
         app.selection.idle.connect(self._go_on)
@@ -60,7 +68,7 @@ class Assist(QObject):
     @property
     def busy(self) -> bool:
         """Whether something of the person would be lost if the program ended now."""
-        return self.shown or self._next is not None
+        return self.shown or self._next is not None or self.talk is not None or bool(self.readings)
 
     # The menu ----------------------------------------------------------------------------------
 
@@ -72,14 +80,16 @@ class Assist(QObject):
         if self._app.recording or self._app.recognising:
             self._app.notice.emit(tr("Сначала закончите диктовку"), "info")
             return
-        self._inside = inside
+        self._inside, self._offered = inside, False
         self._next = None
         self._app.selection.look(0, self._looked, copy=not inside)
 
     def _looked(self, place: Place, _last: bool) -> None:
+        if self._offered and not self.shown:  # The person has closed it before the text came.
+            return
         self.place = place
         if self._next is None and (self.shown or not self._app.recording):
-            self.shown = True
+            self.shown = self._offered = True
             self.opened.emit(self._inside)
 
     def leave(self) -> int:
@@ -94,7 +104,7 @@ class Assist(QObject):
     def rows(self, part: str) -> list[Row]:
         """Return the lines of one part of the menu for the place where the person is."""
         app, place = self._app, self.place
-        if part == ONLINE:
+        if part == ONLINE and not app.settings["ai_connections"]:
             return [self._row(actions.CONNECT)]
         found = []
         for action in actions.ordered(app.settings, part):
@@ -105,7 +115,7 @@ class Assist(QObject):
         return [row for _, row in found]
 
     def _row(self, action: actions.Action) -> Row:
-        row = Row(action.id, tr(action.title), action.icon, actions.key_of(self._app.settings, action), action.more)
+        row = Row(action.id, action.name, action.icon, actions.key_of(self._app.settings, action), action.more)
         if action.id == "text.format" and not service.ready():
             row.hint = tr("нужна модель")
         return row
@@ -124,6 +134,12 @@ class Assist(QObject):
             return bool(app.history.search(limit=1))
         return True
 
+    def wish(self, text: str) -> Row | None:
+        """Return the line that sends the words of the search to the service. Nothing else ever sends them."""
+        if not self._app.settings["ai_connections"] or not text.strip():
+            return None
+        return Row(tasks.ASK, tr("Поручить ИИ: «{text}»", text=short(text)), "spark", value=text.strip())
+
     def inside(self, name: str) -> list[Row]:
         """Return the lines of a list."""
         if name == "insert.snippets":
@@ -132,6 +148,10 @@ class Assist(QObject):
         if name == "insert.recent":
             found = self._app.history.search(limit=RECENT)
             return [Row(name, short(r["text"]), "clock", value=(r["text"], blocks_of(r))) for r in found]
+        if name in (tasks.TRANSLATE, tasks.SPEAK):
+            last, chosen = self._app.settings["ai_language_last"], self._app.settings["ai_languages"]
+            codes = [*([last] if last else []), *(code for code in chosen if code != last)]
+            return [Row(name, tr(tasks.TARGETS[code]), "globe", value=code) for code in codes]
         return []
 
     @staticmethod
@@ -141,7 +161,10 @@ class Assist(QObject):
 
     def service(self) -> str:
         """Say which service would get a text."""
-        return ""
+        connection = connections.main(self._app.settings)
+        if connection is None:
+            return tr("подключение не выбрано") if self._app.settings["ai_connections"] else ""
+        return f"{short(connection['name'])[:24]} · {connections.place(connection)}"
 
     def state(self) -> str:
         """Say in one line what the menu has found."""
@@ -166,17 +189,35 @@ class Assist(QObject):
         """The hotkey of a single action: it needs no menu."""
         if self.shown:
             self.leave()
+        if name == tasks.SPEAK:
+            self._speak()
+            return
         if self._app.recording or self._app.recognising:
             self._app.notice.emit(tr("Сначала закончите диктовку"), "info")
             return
-        action = actions.BY_ID.get(name)
+        action = actions.find(self._app.settings, name)
         if action is None:
             return
-        if action.more:
+        if action.part == ONLINE and not self._app.settings["ai_connections"]:
+            self.page.emit("ai")
+            return
+        if action.more and name != tasks.TRANSLATE:
             self.open(name)
             return
         self._next = None
-        self._app.selection.look(0, lambda place, last: self._pressed(action, place, last), copy=action.text)
+        self._app.selection.look(
+            0, lambda place, last: self._pressed(action, place, last), copy=action.text or action.part == ONLINE
+        )
+
+    def _speak(self, language: str = "", key: bool = True) -> None:
+        """Record what has to be translated."""
+        if not self._app.recording and connections.for_action(self._app.settings, tasks.SPEAK) is None:
+            self._app.notice.emit(tr("Сначала подключите модель и выберите её для этого действия"), "warning")
+            self.page.emit("ai")
+            return
+        if language:
+            self._app.change(ai_language_last=language)
+        self._app.speak(language, key)
 
     def _pressed(self, action: actions.Action, place: Place, last: bool) -> None:
         if self._next is not None:
@@ -223,10 +264,62 @@ class Assist(QObject):
         elif name == "insert.recent":
             text, blocks = value
             self.insert(place, text, blocks)
+        elif name == tasks.SPEAK:
+            app.selection.back(place, lambda: self._speak(str(value), key=False))
+        elif name.startswith(("ai.", tasks.OWN)) and name != actions.CONNECT.id:
+            self.begin(place, talk.for_row(app, name, value))
         elif name in actions.PAGES:
             self.page.emit(actions.PAGES[name])
         elif name == actions.CONNECT.id:
             self.page.emit("ai")
+
+    # Tasks for a service ---------------------------------------------------------------------
+
+    def begin(self, place: Place, task: tasks.Task) -> None:
+        """Open the window of a task. The one before is forgotten."""
+        self.end()
+        if task.translates:
+            self._app.change(ai_language_last=task.language)
+        self.talk = Talk(self._app, place, task)
+        self.talk.begin()
+        self.talking.emit(self.talk)
+
+    def read(self, action: str, text: str, source: str) -> None:
+        """Begin a task with a whole recording: a summary, the tasks in it, or an answer to a question."""
+        if not self._app.settings["ai_connections"]:
+            self._app.notice.emit(tr("Сначала подключите модель"), "info")
+            self.page.emit("ai")
+            return
+        reading = Talk(self._app, Place(text=text), tasks.Task(action), source)
+        self.readings.append(reading)
+        reading.begin()
+        self.talking.emit(reading)
+
+    def end(self, done: Talk | None = None) -> None:
+        """The window of a task was closed, or its text is used. Without a name it is the task from the menu."""
+        done = done or self.talk
+        if done is None:
+            return
+        if done is self.talk:
+            self.talk = None
+        else:
+            self.readings.remove(done)
+        done.close()
+        self.silent.emit(done)
+        self._app.used()
+
+    def end_all(self) -> None:
+        """Close all windows of tasks."""
+        for done in [self.talk, *self.readings]:
+            if done is not None:
+                self.end(done)
+
+    def take(self, done: Talk, text: str) -> None:
+        """Put the text of the person's choice over the selected one, or at the cursor."""
+        place = done.place
+        self.end(done)
+        if text := snippets.clean(text):
+            self._soon(lambda: self.insert(place, text))
 
     def _insert_snippet(self, place: Place, text: str) -> None:
         if self._app.settings["snippet_variables"]:

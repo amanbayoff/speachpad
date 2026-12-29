@@ -144,11 +144,11 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 5. API kalit so'rama. Haqiqiy servisda sinalmaganini ochiq yoz.
 
 ### Holat
-- [ ] A. Menyu va internetsiz amallar
-- [ ] B. Tashqi model va AI amallari
-- [ ] C. Ovoz, o'z amallari, uzun yozuvlar
-- [ ] D. Ichki model o'lchandi, natijasi qo'llandi
-- [ ] Hujjat, tarjimalar, versiya 1.6.0
+- [x] A. Menyu va internetsiz amallar
+- [x] B. Tashqi model va AI amallari
+- [x] C. Ovoz, o'z amallari, uzun yozuvlar
+- [x] D. Ichki model o'lchandi, natijasi qo'llandi
+- [x] Hujjat, tarjimalar, versiya 1.6.0
 - [ ] Oxirgi commit'ning Windows build'i to'liq yashil
 - [ ] Reliz chiqdi va tekshirildi
 - [ ] `main` ga qo'shildi
@@ -159,6 +159,16 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 - Hozir bajarib bo'lmaydigan amal yashiriladi, sababi menyuning yuqori qatorida turadi.
 - Eski tugmasi bor amallar (yozish, qayta qo'yish, alifbo, registr, formatlash) shu eski sozlamadan foydalanadi, qolganlari `hotkey_actions` ro'yxatida (ko'pi bilan 24 ta).
 - SpeechPad'ning o'z maydonida eski tugmalar (alifbo, registr, formatlash) ham endi ishlaydi: oldin faqat "Konvertor" haqida xabar chiqardi.
+- "O'zim yozaman" qatori qidiruvda hech qachon o'zi tanlanib turmaydi: xato yozib Enter bosilsa, hech narsa ketmaydi.
+- Uzun yozuv bo'lagi: internetdagi model uchun 2 500 so'z, shu kompyuterdagi uchun 500 so'z (kichik modellar ko'p matnni eslab qolmaydi). Kutish chegarasi internetda 120 s, shu kompyuterdagi modelda 600 s. Bitta uzilishdan keyin bir marta qayta uriniladi.
+- Tarjima tillariga interfeysdagi 21 tildan tashqari turk, arab, xitoy, koreys, yapon qo'shildi: tashqi model ularni biladi.
+- Har diktovkaga avtomatik amal faqat tuzatish, rasmiy, sodda, qisqa yoki o'z amali bo'ladi: tarjima uchun "Aytib tarjima" bor, xulosa esa aytilganni yo'qotadi.
+- "Aytib tarjima" va avtomatik amal oynasiz ishlaydi, xatoda aytilgan matn qo'yiladi va xabar chiqadi.
+- Tanlangan ulanish o'chirilgan bo'lsa, oyna qaysi ulanishni olishni so'raydi, oynasiz amal esa asl matnni qo'yib xabar beradi.
+- Import qilingan fayl AI amaliga tugma bermaydi va `ai_*` ni o'zgartirmaydi, foydalanuvchining o'z AI tugmalari qoladi.
+- Fayllar va Tarixdagi AI ham shu javob oynasidan foydalanadi. U menyudagi amal bilan bir paytda ishlay oladi va boshqa oynalar orqasiga o'tadi. TXT, DOCX, MD ga saqlanadi.
+- D: hech bir yo'nalish talabdan o'tmadi, internetsiz bo'limga AI amali qo'shilmadi. Dvigatel qayta yig'ilmadi: `rules` siz so'rov yetarli edi.
+- B va C birga yuborildi, versiya ham shu commit'da: build bir soatga yaqin davom etadi.
 
 ## 11. Reliz va `main`
 

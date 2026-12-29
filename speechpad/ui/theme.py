@@ -58,6 +58,7 @@ _ICONS = {
     "play": "M8 5l11 7-11 7z",
     "case": "M3 18 7.5 6 12 18M4.5 14h6M20.5 11v7M20.5 14.5a3 3 0 1 0-6 0 3 3 0 0 0 6 0",
     "window": "M3 5h18v14H3zM3 9h18M6 7h.1M8.5 7h.1",
+    "check": "M5 12.5l4.5 4.5L19 7.5",
     "undo": "M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3",
     "plug": "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
     "right": "M9 6l6 6-6 6",
@@ -256,6 +257,9 @@ QHeaderView::section { background: @surface2; color: @muted; border: none; borde
 #palettePart { background: @surface; border: 1px solid @line; border-radius: 8px; }
 #palettePart QListWidget { background: transparent; border: none; padding: 0; }
 #offlineTitle { font-weight: 600; color: @green; }
+QPushButton#offlineTab, QPushButton#onlineTab { font-weight: 600; padding: 6px 16px; }
+QPushButton#offlineTab:checked { color: @green; border: 2px solid @green; }
+QPushButton#onlineTab:checked { color: @violet; border: 2px solid @violet; }
 #onlineTitle { font-weight: 600; color: @violet; }
 #floating { background: @surface; border: 1px solid @edge; border-radius: 8px; }
 QPushButton#floatStop, QPushButton#floatCancel { border: none; border-radius: 15px; min-height: 30px; max-height: 30px;

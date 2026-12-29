@@ -343,8 +343,7 @@ impl State {
         }
     }
 
-    /// Turn the microphone on and start the program at the same time.
-    /// Start SpeechPad because of a hotkey, or for a recording from the menu of the icon.
+    /// Start SpeechPad because of a hotkey, or for a recording from the menu of the icon. The microphone is on at once.
     fn begin(&mut self, binding: Option<Binding>) {
         let by_key = binding.is_some();
         // Of our own windows only the menu can be in front.

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from speechpad.actions import OFFLINE, ONLINE
 from speechpad.assist import Row
 from speechpad.i18n import tr
+from speechpad.tasks import ASK
 from speechpad.ui import theme
 from speechpad.ui.widgets import label, row
 from speechpad.win import desktop
@@ -248,9 +249,17 @@ class Palette(QWidget):
             self.single.fill([r for r in self.assist.inside(self.inside) if fits(r)], nothing)
         else:
             self.offline.fill([r for r in self.assist.rows(OFFLINE) if fits(r)], nothing)
-            self.online.fill([r for r in self.assist.rows(ONLINE) if fits(r)], nothing)
+            wish = self.assist.wish(self.search.text())
+            found = [r for r in self.assist.rows(ONLINE) if fits(r)]
+            self.online.fill([*found, *([wish] if wish else [])], nothing)
             self.online.note.setText(self.assist.service())
-        self._touch(next((p for p in self._visible() if self._first(p) >= 0), self._visible()[0]))
+        # Enter after a typing mistake must not send a text: the line that sends the search is marked by hand.
+        self._touch(next((p for p in self._visible() if self._first(p) >= 0 and not self._sends(p)), None))
+
+    @staticmethod
+    def _sends(part: _Part) -> bool:
+        found = part.list.item(Palette._first(part)).data(_ROW)
+        return found.id == ASK and found.value is not None
 
     def _visible(self) -> list[_Part]:
         return [self.single] if self.inside else self.parts
@@ -265,11 +274,13 @@ class Palette(QWidget):
             line += step
         return -1
 
-    def _touch(self, part: _Part, line: int | None = None) -> None:
+    def _touch(self, part: _Part | None, line: int | None = None) -> None:
         """Mark one line; only one part has a mark."""
         for other in (self.offline, self.online, self.single):
             if other is not part:
                 other.list.setCurrentRow(-1)
+        if part is None:
+            return
         line = self._first(part) if line is None else line
         if line >= 0 and part.list.item(line).data(_ROW).enabled:
             part.list.setCurrentRow(line)
