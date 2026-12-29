@@ -94,7 +94,8 @@ def window(title: str = "SpeechPad", seconds: float = 40):
 
 def click(parent, text: str, kind: str = "Button") -> None:
     """Press a button by its text. The entries of the side bar are of the kind `CheckBox`."""
-    item = parent.child_window(title_re=rf"\s*{re.escape(text)}\s*", control_type=kind)
+    end = "$" if kind == "CheckBox" else ""  # «ИИ» is also the beginning of another title.
+    item = parent.child_window(title_re=rf"\s*{re.escape(text)}\s*{end}", control_type=kind)
     item.wait("exists enabled visible", timeout=30)
     if kind == "Button":
         item.invoke()
@@ -633,11 +634,17 @@ def frame() -> None:
     time.sleep(0.5)
     check("with the same size", inside() == moved, (inside(), moved))
     click(main, "Настройки")
-    names = ("Диктовка", "Горячие клавиши", "Языки и текст", "Команды и словарь", "Профили программ", "Микрофон и звук",
+    names = ("Диктовка", "Горячие клавиши", "Меню", "Языки и текст", "Команды и словарь", "Профили программ", "Микрофон и звук",
              "Модели и память", "ИИ", "Хранение данных", "О программе", "Вид и запуск")  # fmt: skip
     for name in names:
         click(main, name, "CheckBox")
-        check(f"the page «{name}» opens", wait(lambda name=name: says(main, name), 5) is not None)
+        title = {"ИИ": "Умное форматирование"}.get(name, name)  # This page begins with its part without internet.
+        check(f"the page «{name}» opens", wait(lambda title=title: says(main, title), 5) is not None)
+    click(main, "ИИ", "CheckBox")
+    click(main, "ИИ · через интернет", "CheckBox")
+    check("and its other part", wait(lambda: says(main, "Подключений пока нет"), 5) is not None)
+    picture("ai-settings")
+    click(main, "Вид и запуск", "CheckBox")
     picture("settings")
     click(main, "Закрыть")
     check("close", wait(lambda: not USER.IsWindowVisible(handle), 5) is not None)
