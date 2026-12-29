@@ -34,14 +34,17 @@ def menu(app, program, monkeypatch):  # noqa: F811
     monkeypatch.setattr(selection, "BACK_SECONDS", 0.1)
     program.brought, program.erased = [], []
 
-    def bring(window):
-        program.brought.append(window)
-        program.window = window
+    window = Palette(app)
+    own = int(window.winId())
+
+    def bring(handle):
+        if handle != own:  # The menu itself asks for the front only in Windows.
+            program.brought.append(handle)
+            program.window = handle
         return True
 
     monkeypatch.setattr(desktop, "bring", bring)
     monkeypatch.setattr(desktop, "caret", lambda window: None)
-    window = Palette(app)
     window.pages, window.words = [], []
     app.assist.page.connect(window.pages.append)
     app.assist.word.connect(window.words.append)
