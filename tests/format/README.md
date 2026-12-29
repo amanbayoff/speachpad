@@ -41,3 +41,16 @@ To'siq: tinish belgisiz aytilgan matnda gap chegarasi ba'zan xato qo'yiladi ("â€
 1. Ko'rsatmaga har tilda yana bitta misol: qisman yordam berdi, kodda qoldi.
 2. Shubhali joyda ikkala variantni 8 so'z oldinga yozib solishtirish: natija o'zgarmadi, olib tashlandi.
 3. Asl matnni ko'rsatmasdan baholatish: ancha yomon, olib tashlandi.
+
+## Ichki model bilan tarjima, tuzatish va uslub (1.6.0)
+
+Talab o'lchashdan oldin yozilgan va natijaga qarab o'zgartirilmaydi. Amal (tarjimada: har bir yo'nalish) faqat to'rttalasi bajarilsa qo'shiladi:
+
+1. Raqam, ism va inkor 8 matnning hammasida saqlangan (ism boshqa alifboda yozilishi mumkin, boshqa ismga aylanishi mumkin emas).
+2. Ma'no 8 matndan kamida 7 tasida to'g'ri: gap tushib qolmagan, qo'shilmagan, teskarisiga aylanmagan. Tuzatishda xatolar tuzatilgan va
+   to'g'ri so'zlar buzilmagan. Uslubda matn so'ralgan tomonga haqiqatan o'zgargan.
+3. Javob 8 tadan 8 tasida kerakli til va alifboda. O'zbekcha lotin va kirill alohida yo'nalish.
+4. 100 so'zga ko'pi bilan 40 s (protsessor, 4 yadro), cho'zilib ketgan yoki to'xtamagan javob yo'q.
+
+O'lchash: `scripts/tasks_bench.py`, matnlar `tasks.txt` da: 8 ta matnning o'zbekcha, qozoqcha, ruscha, inglizcha varianti va xatoli varianti.
+Model lug'ati kesilgan (lotin, kirill, gruzin, arman), shuning uchun boshqa yozuvli tillar umuman o'lchanmaydi va taklif qilinmaydi.

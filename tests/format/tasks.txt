@@ -1,0 +1,75 @@
+Eight made-up texts for the tasks of the model inside of the program: translation, correction, style.
+Each has the same meaning in four languages; "bad" is the same text with mistakes of spelling and punctuation.
+The first line holds what must stay: numbers and names (in the letters of Latin / Cyrillic).
+
+@ 1 | 14:30; 25; Karimov/Каримов
+uz: Yig'ilish ertaga soat 14:30 da boshlanadi. Karimov hisobotni tayyorlamagan, shuning uchun u kelmaydi. Zalga 25 ta stul kerak, qo'shimcha stol kerak emas.
+kk: Жиналыс ертең сағат 14:30-да басталады. Каримов есепті дайындаған жоқ, сондықтан ол келмейді. Залға 25 орындық керек, қосымша үстел қажет емес.
+ru: Собрание начнётся завтра в 14:30. Каримов не подготовил отчёт, поэтому он не придёт. В зал нужно 25 стульев, дополнительный стол не нужен.
+en: The meeting starts tomorrow at 14:30. Karimov has not prepared the report, so he will not come. The hall needs 25 chairs, an extra table is not needed.
+bad uz: yigilish ertaga soat 14:30 da boshlandi. Karimov hisobotni tayorlamagan shuning uchun u kelmaydi zalga 25 ta istul kerak qoshimcha stol kerakemas
+bad kk: жиналыс ертен сағат 14:30-да басталады Каримов есепті дайндаған жоқ сондыктан ол келмейді. залға 25 орындық керек қосымша үстел қажетемес
+bad ru: собрание начнеться завтра в 14:30 Каримов не подготовил отчот поэтому он не прийдёт. в зал нужно 25 стульев дополнительный стол ненужен
+
+@ 2 | 3; 180; Dilnoza/Дилноза
+uz: Dilnoza, salom! Men sizga 3 ta kitob yubordim. Ular 180 ming so'm turadi, lekin pulni hozir o'tkazishingiz shart emas. Kitoblarni olganingizdan keyin menga xabar bering.
+kk: Дилноза, сәлем! Мен сізге 3 кітап жібердім. Олар 180 мың сом тұрады, бірақ ақшаны қазір аударуыңыз міндетті емес. Кітаптарды алғаннан кейін маған хабар беріңіз.
+ru: Дилноза, здравствуйте! Я отправил вам 3 книги. Они стоят 180 тысяч сумов, но переводить деньги сейчас не обязательно. Сообщите мне, когда получите книги.
+en: Hello Dilnoza! I have sent you 3 books. They cost 180 thousand soums, but you do not have to transfer the money now. Let me know when you receive the books.
+bad uz: dilnoza salom men sizga 3 ta kitop yubordim ular 180 ming som turadi lekin pulni hozir otkazishingiz shartemas kitoblani olganizdan keyn menga xabar bering
+bad kk: дилноза сәлем мен сізге 3 кітап жібердім олар 180 мын сом турады бірақ ақшаны казір аударуыныз міндеттіемес кітаптарды алганнан кейін маған хабар берініз
+bad ru: дилноза здраствуйте я отправил вам 3 книги они стоют 180 тысяч сумов но переводить деньги сейчас не обезательно сообщите мне когда получите книги
+
+@ 3 | 5; 2; Alisher/Алишер
+uz: Shifokor menga 5 kun uyda yotishni aytdi. Isitmam tushdi, ammo yo'talim hali o'tgani yo'q. Alisherning tug'ilgan kuniga bora olmayman. Dorini kuniga 2 marta ovqatdan keyin ichyapman.
+kk: Дәрігер маған 5 күн үйде жатуды айтты. Қызуым түсті, бірақ жөтелім әлі кеткен жоқ. Алишердің туған күніне бара алмаймын. Дәріні күніне 2 рет тамақтан кейін ішіп жүрмін.
+ru: Врач велел мне 5 дней лежать дома. Температура спала, но кашель ещё не прошёл. На день рождения Алишера я прийти не смогу. Лекарство пью 2 раза в день после еды.
+en: The doctor told me to stay in bed at home for 5 days. My fever is gone, but the cough has not passed yet. I cannot come to Alisher's birthday. I take the medicine 2 times a day after meals.
+bad uz: shfokor menga 5 kun uyda yotshni aytdi isitmam tushdi ammo yotalim hali otgani yoq Alisherning tugilgan kuniga boraolmayman dorini kuniga 2 marta ovqatdan keyn ichyapman
+bad kk: дәрігер маған 5 күн үйде жатуды айты кызуым түсті бірақ жөтелім әлі кеткенжок Алишердің туган күніне баралмаймын дәріні күніне 2 рет тамактан кейін ішіп жүрмін
+bad ru: врач велел мне 5 дней лежать дома темпиратура спала но кашель ещё непрошёл на день рожденья Алишера я придти не смогу лекарство пью 2 раза в день после еды
+
+@ 4 | 1200; 15; Olmaota/Алматы/Almaty
+uz: Biz Olmaotaga poyezdda boramiz, chunki samolyot chiptasi juda qimmat. Yo'l 1200 kilometr. 15-iyulgacha chipta olmasak, joy qolmaydi. Mehmonxonani hali band qilganimiz yo'q.
+kk: Біз Алматыға пойызбен барамыз, өйткені ұшақ билеті тым қымбат. Жол 1200 километр. 15 шілдеге дейін билет алмасақ, орын қалмайды. Қонақүйді әлі брондаған жоқпыз.
+ru: Мы поедем в Алматы на поезде, потому что билет на самолёт слишком дорогой. Дорога 1200 километров. Если не купим билеты до 15 июля, мест не останется. Гостиницу мы ещё не забронировали.
+en: We will go to Almaty by train because the plane ticket is too expensive. The way is 1200 kilometres. If we do not buy tickets by 15 July, there will be no seats left. We have not booked a hotel yet.
+bad uz: biz olmaotaga poyizdda boramiz chunki samalyot chiptasi juda qimat yol 1200 kilometir 15-iyulgacha chipta olmasak joy qolmidi mexmonxonani hali band qilganimiz yoq
+bad kk: біз алматыға пойызбен барамыз өйткені ұшак билеті тым кымбат жол 1200 киламетр 15 шілдеге дейін билет алмасак орын калмайды қонақүйді әлі брондаған жокпыз
+bad ru: мы поедим в алматы на поезде потомучто билет на самолёт слишком дорогой дорога 1200 киллометров если не купем билеты до 15 июля мест не останеться гостинницу мы ещё незабронировали
+
+@ 5 | 8; 40; Bekzod/Бекзод
+uz: 8-sinf o'quvchilari ertaga muzeyga bormaydi, sayohat keyingi haftaga qoldirildi. Bekzod ota-onalarga xabar berdi. Avtobusda 40 ta o'rin bor. Kim bormoqchi bo'lmasa, juma kunigacha aytsin.
+kk: 8-сынып оқушылары ертең мұражайға бармайды, сапар келесі аптаға шегерілді. Бекзод ата-аналарға хабарлады. Автобуста 40 орын бар. Кім барғысы келмесе, жұмаға дейін айтсын.
+ru: Ученики 8 класса завтра не идут в музей, поездку перенесли на следующую неделю. Бекзод сообщил родителям. В автобусе 40 мест. Кто не хочет ехать, пусть скажет до пятницы.
+en: The pupils of class 8 are not going to the museum tomorrow, the trip was moved to next week. Bekzod informed the parents. The bus has 40 seats. Whoever does not want to go should say so by Friday.
+bad uz: 8-sinf oquvchilari ertaga muzega bormaydi sayohat keyngi xaftaga qoldirildi Bekzod ota onalarga xabar berdi avtobusta 40 ta orin bor kim bormoqchi bolmasa juma kunigacha aytsin
+bad kk: 8-сынып окушылары ертен мұражайға бармайды сапар келесі аптаға шегерілді Бекзод ата аналарға хабарлады автобуста 40 орын бар кім барғысы келмесе жұмага дейін айтсын
+bad ru: ученики 8 класа завтра неидут в музей поезку перенесли на следующию неделю Бекзод сообщил родителям в автобусе 40 мест кто нехочет ехать пусть скажет до пятнецы
+
+@ 6 | 350; 12; Nilufar/Нилуфар
+uz: Do'konda sut tugadi, non esa bor. Nilufar bozordan 350 gramm yog' va 12 ta tuxum olib keldi. Shakar olmadi, chunki uyda yetarli. Kechqurun birga pirog pishiramiz.
+kk: Дүкенде сүт таусылды, ал нан бар. Нилуфар базардан 350 грамм май мен 12 жұмыртқа әкелді. Қант алған жоқ, өйткені үйде жеткілікті. Кешке бірге бәліш пісіреміз.
+ru: В магазине закончилось молоко, а хлеб есть. Нилуфар принесла с рынка 350 граммов масла и 12 яиц. Сахар она не купила, потому что дома его достаточно. Вечером вместе испечём пирог.
+en: The shop has run out of milk, but there is bread. Nilufar brought 350 grams of butter and 12 eggs from the market. She did not buy sugar because there is enough at home. In the evening we will bake a pie together.
+bad uz: dokonda sut tugadi non esa bor Nilufar bozordan 350 gram yog va 12 ta tuhum olib keldi shakar olmadi chunki uyda yetarli kechqurn birga pirok pishiramiz
+bad kk: дүкенде сүт таусылды ал нан бар Нилуфар базардан 350 грам май мен 12 жұмыртка әкелді кант алганжок өйткені үйде жеткілікті кешке бірге бәліш пісреміз
+bad ru: в магазине закончилось малако а хлеб есть Нилуфар принесла с рынка 350 грамов масла и 12 яец сахар она некупила потомучто дома его достаточно вечером вместе испечом пирог
+
+@ 7 | 2027; 60; Otabek/Отабек
+uz: Shartnoma 2027-yil 1-martda tugaydi va o'z-o'zidan uzaytirilmaydi. Agar uni davom ettirmoqchi bo'lsangiz, 60 kun oldin yozma xabar yuboring. Otabek bu masala bo'yicha qaror qabul qila olmaydi.
+kk: Келісімшарт 2027 жылғы 1 наурызда аяқталады және өздігінен ұзартылмайды. Егер оны жалғастырғыңыз келсе, 60 күн бұрын жазбаша хабар жіберіңіз. Отабек бұл мәселе бойынша шешім қабылдай алмайды.
+ru: Договор заканчивается 1 марта 2027 года и автоматически не продлевается. Если вы хотите его продолжить, отправьте письменное уведомление за 60 дней. Отабек не может принимать решение по этому вопросу.
+en: The contract ends on 1 March 2027 and is not extended automatically. If you want to continue it, send a written notice 60 days in advance. Otabek cannot make a decision on this matter.
+bad uz: shartnoma 2027-yil 1-martda tugidi va oz-ozidan uzaytrilmaydi agar uni davom etirmoqchi bolsangiz 60 kun oldn yozma habar yuboring Otabek bu masala boyicha qaror qabul qilaolmaydi
+bad kk: келсімшарт 2027 жылғы 1 наурызда аякталады және өздігінен узартылмайды егер оны жалғастырғыныз келсе 60 күн бұрын жазбаша хабар жіберініз Отабек бұл маселе бойынша шешім кабылдай алмайды
+bad ru: договор заканчиваеться 1 марта 2027 года и автоматически непродлевается если вы хотите его продолжить отправте письменое уведомление за 60 дней Отабек не может принимать решение по этому вапросу
+
+@ 8 | 7; 90; Sardor/Сардор
+uz: Kompyuterim kecha ishlamay qoldi. Sardor uni ko'rdi va disk buzilmaganini aytdi. Fayllar yo'qolmagan, faqat dasturni qayta o'rnatish kerak. Ta'mir 90 ming so'm, 7 kun kutmaymiz, ertaga tayyor bo'ladi.
+kk: Компьютерім кеше істемей қалды. Сардор оны қарап, диск бұзылмағанын айтты. Файлдар жоғалған жоқ, тек бағдарламаны қайта орнату керек. Жөндеу 90 мың сом, 7 күн күтпейміз, ертең дайын болады.
+ru: Мой компьютер вчера перестал работать. Сардор посмотрел его и сказал, что диск не сломан. Файлы не пропали, нужно только переустановить программу. Ремонт стоит 90 тысяч сумов, 7 дней ждать не будем, завтра всё будет готово.
+en: My computer stopped working yesterday. Sardor looked at it and said that the disk is not broken. The files are not lost, only the program has to be reinstalled. The repair costs 90 thousand soums, we will not wait 7 days, it will be ready tomorrow.
+bad uz: kompyuterm kecha ishlamay qoldi Sardor uni kordi va disk buzulmaganini aytdi fayllar yoqolmagan faqat dasturni qayta ornatish kerak tamir 90 ming som 7 kun kutmimiz ertaga tayor boladi
+bad kk: компютерім кеше істемей калды Сардор оны карап диск бұзылмаганын айтты файлдар жоғалғанжок тек багдарламаны қайта орнату керек жөндеу 90 мын сом 7 күн күтпейміз ертен дайн болады
+bad ru: мой компютер вчера перестал работать Сардор посмотрел его и сказал что диск не сломан файлы непропали нужно только переустоновить програму ремонт стоит 90 тысячь сумов 7 дней ждать небудем завтра всё будет готово
