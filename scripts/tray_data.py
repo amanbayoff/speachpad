@@ -19,7 +19,7 @@ TEXTS = {
     "old_processor": "Процессор этого компьютера слишком старый: программе нужны инструкции SSE4.2",
 }
 SETTINGS = (  # And the hotkeys.
-    "ui_language", "hotkey_mode", "escape_cancels", "sound", "microphone", "load", "wake_enabled", "wizard_done",
+    "hotkey_actions", "ui_language", "hotkey_mode", "escape_cancels", "sound", "microphone", "load", "wake_enabled", "wizard_done",
 )  # fmt: skip
 
 
@@ -40,6 +40,7 @@ def content() -> str:
         "keys": hotkey._CODES,
         "alone": sorted(hotkey._ALONE),
         "modifiers": hotkey.MOD,
+        "recording_actions": hotkey.RECORDING,
         "defaults": {key: DEFAULTS[key] for key in settings},
     }
     return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n"

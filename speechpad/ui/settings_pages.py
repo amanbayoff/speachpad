@@ -42,13 +42,13 @@ HOTKEY_MODES = [("toggle", "Нажать и ещё раз нажать"), ("hold
 
 def hotkey_field(app, error, slot: str = "hotkey") -> HotkeyEdit:
     """Create the field of a hotkey; `error` is a label for problems."""
-    field = HotkeyEdit(app.settings[slot])
+    field = HotkeyEdit(app.key(slot))
     field.started = app.hotkey.unregister  # None of our hotkeys may fire while a new one is chosen.
     field.finished = app.register_hotkeys
 
     def captured(text: str) -> None:
         problem = app.set_hotkey(text, slot)
-        field.show_value(app.settings[slot])
+        field.show_value(app.key(slot))
         error.setText(problem)
         error.setVisible(bool(problem))
         restyle(field, error=bool(problem))
@@ -147,6 +147,13 @@ class HotkeysPage(SettingsPage):
         self.body.addWidget(label(hint, "muted", wrap=True))
         card = self.group(tr("Основная клавиша"))
         self._key(card, "hotkey", tr("Начать и закончить запись"), tr("Язык и текст — как в общих настройках"))
+        card = self.group(tr("Меню"))
+        self._key(
+            card,
+            "hotkey_menu",
+            tr("Открыть меню"),
+            tr("Все действия в одном месте, в любой программе. Состав меню — на странице «Меню»"),
+        )
         card = self.group(tr("Вторая клавиша записи"))
         self._key(
             card, "hotkey2", tr("Запись на другом языке"), tr("Например, основная клавиша — узбекский, эта — русский")

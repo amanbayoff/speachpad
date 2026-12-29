@@ -154,7 +154,11 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 - [ ] `main` ga qo'shildi
 
 ### Qarorlar
-(ish davomida to'ldiriladi)
+- Menyuda ikki ustun yonma-yon: chapda internetsiz, o'ngda AI. Ro'yxat ochilsa (fragment, til), ikkala ustun o'rnini egallaydi.
+- Matn menyu ochilishidan oldin Ctrl+C bilan olinadi. 0,25 s ichida kelmasa, menyu "belgilanmagan" holatda ochiladi va matn kechroq kelsa yangilanadi.
+- Hozir bajarib bo'lmaydigan amal yashiriladi, sababi menyuning yuqori qatorida turadi.
+- Eski tugmasi bor amallar (yozish, qayta qo'yish, alifbo, registr, formatlash) shu eski sozlamadan foydalanadi, qolganlari `hotkey_actions` ro'yxatida (ko'pi bilan 24 ta).
+- SpeechPad'ning o'z maydonida eski tugmalar (alifbo, registr, formatlash) ham endi ishlaydi: oldin faqat "Konvertor" haqida xabar chiqardi.
 
 ## 11. Reliz va `main`
 

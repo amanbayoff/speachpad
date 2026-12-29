@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from speechpad import VERSION, ai, audio, i18n, packs, updater
+from speechpad.assist import Assist
 from speechpad.config import Settings
 from speechpad.engine.client import LOADING, READY, UNLOADED, Engine
 from speechpad.engine.gpu import REQUIRED_VRAM
@@ -33,7 +34,7 @@ from speechpad.text.learn import MAX_REJECTED, Lesson, lessons
 from speechpad.text.pipeline import finish, plain, spelling, uzbek
 from speechpad.text.wordlist import MAX_WORDS
 from speechpad.win import autostart, desktop, secret, tray, volume
-from speechpad.win.hotkey import SELECTED, SLOTS, Hotkey, parse
+from speechpad.win.hotkey import ACTION, MOST_ACTIONS, SELECTED, SLOTS, Hotkey, parse
 
 log = logging.getLogger(__name__)
 MIN_SECONDS = 0.3
@@ -120,6 +121,7 @@ class App(QObject):
         self.assistant = ai.Assistant()
         self.formatter = service.Formatter()
         self.selection = Selection(self)
+        self.assist = Assist(self)
         self.batch = Batch(self)
         self.files = FileQueue(self)
         self.lessons: list[Lesson] = []  # Corrected words that are offered for the dictionary.
@@ -151,6 +153,8 @@ class App(QObject):
         self.hotkey.paste.connect(self.paste_last)
         self.hotkey.smart.connect(self._on_smart_hotkey)
         self.hotkey.selected.connect(self.selection.start)
+        self.hotkey.menu.connect(self.assist.open)
+        self.hotkey.action.connect(self.assist.press)
         self.assistant.done.connect(self._on_corrected)
         self.formatter.done.connect(self._on_formatted)
         self.batch.changed.connect(self._on_batch)
@@ -266,7 +270,7 @@ class App(QObject):
             return False
         self.player.pause()
         self.wake.set_mode("pause")
-        window = handoff.window if handoff else desktop.foreground()
+        window = handoff.window if handoff else self.assist.leave() or desktop.foreground()
         window = 0 if desktop.is_ours(window) else window
         chosen = dict(self.settings) if done else self.settings_for(window, second)
         smart = (smart or chosen["smart_always"]) and not done
@@ -308,7 +312,7 @@ class App(QObject):
     def take_over(self, handoff) -> None:
         """Go on with what the background program has begun when a hotkey was pressed."""
         second, smart = handoff.slot == "hotkey2", handoff.slot == "smart_hotkey"
-        self.hotkey.pressed_before(self.settings[handoff.slot])
+        self.hotkey.pressed_before(self.key(handoff.slot))
         log.info("Taken over from the background program: %s", handoff.state)
         if handoff.state == "recording" and not self.recording and self.engine.model_ready:
             self.start_recording(second=second, handoff=handoff, smart=smart)
@@ -325,6 +329,10 @@ class App(QObject):
         elif handoff.state == "selected":
             if handoff.slot in SELECTED:
                 self.selection.start(SELECTED[handoff.slot], handoff.window)
+        elif handoff.state == "menu":
+            self.assist.open()
+        elif handoff.state == "action":
+            self.assist.press(handoff.slot.removeprefix(ACTION))
         elif not self.recording and handoff.end != "cancel":
             # Without a model this shows what is missing. Else the microphone did not open there: here it says why.
             self._held = self.start_recording(second=second, smart=smart) and handoff.held
@@ -764,7 +772,7 @@ class App(QObject):
         profile = self.profile(now)
         with_shift = profile is not None and profile["paste"] == "ctrl_shift_v"
         formatted = markup.structured(blocks or [])
-        if formatted and with_shift:  # A terminal would run every line as a command.
+        if formatted and (with_shift or desktop.is_terminal(now)):  # A terminal would run every line as a command.
             text, formatted = self.last.plain or " ".join(text.split()), False
         html = markup.to_html(blocks) if formatted else ""
         if self.settings["add_space"] and not text.endswith("\n"):
@@ -774,6 +782,10 @@ class App(QObject):
         else:
             self.notice.emit(tr("Windows не разрешила вставку. Текст можно скопировать в окне программы."), "error")
         return True
+
+    def type_text(self, text: str, blocks: list | None = None) -> bool:
+        """Put a text that was not dictated where the cursor is. Returns False when there is no place for it."""
+        return bool(text) and self._type(text, 0, *([blocks] if blocks else []))
 
     def paste_last(self) -> None:
         """Put the last text where the cursor is once more. After a new start it comes from the history."""
@@ -971,6 +983,15 @@ class App(QObject):
         rows = [r for r in self.settings["dictionary"] if r["heard"].lower() != heard.lower()]
         self.change(dictionary=[*rows, {"heard": heard, "write": write}])
 
+    def add_word(self, seen: str, write: str) -> None:
+        """Remember the right spelling of a word that is in no text of ours."""
+        if len(self.settings["dictionary"]) >= MAX_WORDS:
+            self.notice.emit(tr("В словаре может быть до {count} слов", count=MAX_WORDS), "warning")
+            return
+        heard, _ = spelling(seen, write, guess_language(seen, self.settings["languages"]), self.settings["uz_alphabet"])
+        self._learn(heard, write)
+        self.notice.emit(tr("Слово добавлено в словарь"), "info")
+
     def teach_word(self, row_id: int, seen: str, write: str) -> None:
         """Remember the right spelling of a word and correct the text where it was noticed."""
         row = self.history.get(row_id)
@@ -1048,7 +1069,7 @@ class App(QObject):
     @property
     def in_use(self) -> bool:
         """Whether a recording or a recognition is going on."""
-        busy = self.engine.busy or self.files.busy or self.selection.busy or self.batch.busy
+        busy = self.engine.busy or self.files.busy or self.selection.busy or self.batch.busy or self.assist.busy
         return self.recording or self.recognising or busy
 
     def _on_engine_state(self, state: str) -> None:
@@ -1156,28 +1177,49 @@ class App(QObject):
         current = self.settings["language"]
         self.change(languages=languages, language=current if current in languages else languages[0])
 
+    def key(self, slot: str) -> str:
+        """Return the hotkey of a slot: a setting or `action:<name>`."""
+        if not slot.startswith(ACTION):
+            return self.settings[slot]
+        name = slot.removeprefix(ACTION)
+        return next((row["key"] for row in self.settings["hotkey_actions"] if row["action"] == name), "")
+
+    def _slots(self) -> list[str]:
+        return [*SLOTS, *(ACTION + row["action"] for row in self.settings["hotkey_actions"])]
+
+    def _keep_key(self, slot: str, text: str) -> None:
+        if not slot.startswith(ACTION):
+            self.change(**{slot: text})
+            return
+        name = slot.removeprefix(ACTION)
+        rows = [row for row in self.settings["hotkey_actions"] if row["action"] != name]
+        self.change(hotkey_actions=[*rows, *([{"action": name, "key": text}] if text else [])])
+
     def set_hotkey(self, text: str, slot: str = "hotkey") -> str:
         """Try a new hotkey for a slot. Returns an error text or an empty string."""
         if not parse(text):
             return tr("Нужна клавиша F1–F24 или сочетание с Ctrl, Alt или Win")
-        if any(parse(self.settings[other]) == parse(text) for other in SLOTS if other != slot):
+        if any(parse(self.key(other)) == parse(text) for other in self._slots() if other != slot):
             return tr("{key} уже выбрана для другого действия программы", key=text)
+        if slot.startswith(ACTION) and not self.key(slot) and len(self.settings["hotkey_actions"]) >= MOST_ACTIONS:
+            return tr("Клавиши можно задать не больше чем {count} действиям меню", count=MOST_ACTIONS)
         if self.hotkey.register(text, slot) or sys.platform != "win32":
-            self.change(**{slot: text})
+            self._keep_key(slot, text)
             return ""
-        self.hotkey.register(self.settings[slot], slot)
+        self.hotkey.register(self.key(slot), slot)
         return tr("{key} уже занята другой программой", key=text)
 
     def drop_hotkey(self, slot: str) -> None:
         """Turn an additional hotkey off."""
         self.hotkey.unregister(slot)
-        self.change(**{slot: ""})
+        self._keep_key(slot, "")
 
     def register_hotkeys(self) -> list[str]:
         """Take all chosen hotkeys. Returns those that another program holds."""
         busy = []
-        for slot in SLOTS:
-            text = self.settings[slot]
+        self.hotkey.unregister()  # Also those of actions that are not there any more.
+        for slot in self._slots():
+            text = self.key(slot)
             if not text:
                 self.hotkey.unregister(slot)
             elif not self.hotkey.register(text, slot) and sys.platform == "win32":

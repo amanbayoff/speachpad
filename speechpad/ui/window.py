@@ -23,13 +23,15 @@ from PySide6.QtWidgets import (
 
 from speechpad import APP_NAME, packs
 from speechpad.i18n import UI_LANGUAGES, tr
-from speechpad.ui import theme
-from speechpad.ui.dialogs import NewsDialog, UpdateDialog
+from speechpad.ui import own_text, theme
+from speechpad.ui.dialogs import NewsDialog, UpdateDialog, teach_new
 from speechpad.ui.files_page import FilesPage
 from speechpad.ui.frame import Dialog, Framed
 from speechpad.ui.glass import Glass, Roll
 from speechpad.ui.list_pages import CommandsPage, LanguagesPage, ProfilesPage
+from speechpad.ui.menu_page import MenuPage
 from speechpad.ui.pages import ConverterPage, HistoryPage, HomePage, StatsPage
+from speechpad.ui.palette import Palette
 from speechpad.ui.settings_pages import (
     HOTKEY_MODES,
     AboutPage,
@@ -62,9 +64,10 @@ MAIN = [
 SETTINGS = [
     ("dictation", "Диктовка", "pen", DictationPage),
     ("hotkeys", "Горячие клавиши", "keyboard", HotkeysPage),
+    ("menu", "Меню", "apps", MenuPage),
     ("languages", "Языки и текст", "globe", LanguagesPage),
     ("commands", "Команды и словарь", "command", CommandsPage),
-    ("profiles", "Профили программ", "apps", ProfilesPage),
+    ("profiles", "Профили программ", "window", ProfilesPage),
     ("microphone", "Микрофон и звук", "mic", MicrophonePage),
     ("wake", "Слово пробуждения", "wave", WakePage),
     ("models", "Модели и память", "chip", ModelsPage),
@@ -633,6 +636,9 @@ class Interface:
         app.window_wanted.connect(self._show_window)
         app.smart_model_needed.connect(self._smart_model_needed)
         app.rest_wanted.connect(self._rest)
+        app.assist.page.connect(self._show_page)
+        app.assist.word.connect(self._teach)
+        app.selection.own_text = own_text.find
         app.successor.ready.connect(self._successor_ready)
         self.about_to_rest = lambda: None
         app.updater.found.connect(self._update_found)
@@ -644,6 +650,7 @@ class Interface:
         self.window.setWindowIcon(self.tray.normal)
         self.floating = Floating(self.app)
         self.toast = Toast(self.floating)
+        self.palette = Palette(self.app)
         self.app.notice.connect(self.toast.show_text)
         self.app.status_changed.connect(self.toast.make_room)  # After the indicator has followed it.
 
@@ -652,7 +659,8 @@ class Interface:
         if self.app.settings["ui_language"] == self._language:
             return
         self._language = self.app.settings["ui_language"]
-        old = self.window, self.floating, self.toast
+        self.app.assist.leave()
+        old = self.window, self.floating, self.toast, self.palette
         place, shown, key = old[0].saveGeometry(), old[0].isVisible(), KEYS[old[0].current]
         self.tray.translate()
         self._make_windows()
@@ -662,6 +670,8 @@ class Interface:
             self.window.show_front()
         self.app.notice.disconnect(old[2].show_text)
         self.app.status_changed.disconnect(old[2].make_room)
+        self.app.assist.opened.disconnect(old[3].open)
+        self.app.assist.closed.disconnect(old[3].hide)
         for widget in old:
             widget.hide()
             widget.deleteLater()
@@ -669,6 +679,15 @@ class Interface:
 
     def _show_window(self) -> None:
         self.window.show_front()
+
+    def _show_page(self, key: str) -> None:
+        if QApplication.activeModalWidget() is None:  # Else a question is waiting for its answer.
+            self.window.show_front()
+            self.window.open(key)
+
+    def _teach(self, word: str) -> None:
+        if QApplication.activeModalWidget() is None:
+            teach_new(self.app, word)
 
     @staticmethod
     def quit() -> None:

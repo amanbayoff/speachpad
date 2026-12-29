@@ -14,6 +14,7 @@ from speechpad.text.commands import ACTIONS, COMMANDS_VERSION, DEFAULT_COMMANDS,
 from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
 from speechpad.text.learn import MAX_REJECTED, MOST_LETTERS
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
+from speechpad.win.hotkey import ACTION_NAME, MOST_ACTIONS
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,11 @@ DEFAULTS = {
     "hotkey_paste": "",
     "hotkey_alphabet": "",
     "hotkey_case": "",
+    "hotkey_menu": "",
+    "hotkey_actions": [],  # Rows with the name of an action of the menu and its key.
+    "menu_hidden": [],  # Names of actions.
+    "menu_order": [],
+    "menu_offered": False,  # The home page has told about the menu.
     "add_space": True,
     "restore_clipboard": True,
     "output": "e2e",
@@ -88,7 +94,9 @@ DEFAULTS = {
 MAX_ROWS = 2000
 MAX_FILE = 5 * 2**20
 MAX_PROFILES = 100
+MAX_ACTIONS = 200  # Of the menu, with those of the person.
 MAX_NAME = 260
+MAX_KEY = 40
 _CHOICES = {
     "uz_alphabet": ("old", "new", "cyrillic"),
     "hotkey_mode": ("toggle", "hold"),
@@ -158,6 +166,12 @@ def _valid(key: str, value) -> bool:
         return _rows(value, MAX_FILLERS, {"word": MAX_FILLER}, {"lang": ("all", "uz", "ru", "kk"), "where": PLACES})
     if key == "profiles":
         return _rows(value, MAX_PROFILES, {"exe": MAX_NAME}, PROFILE)
+    if key in ("menu_hidden", "menu_order"):
+        return len(value) <= MAX_ACTIONS and all(isinstance(v, str) and ACTION_NAME.fullmatch(v) for v in value)
+    if key == "hotkey_actions":
+        return _rows(value, MOST_ACTIONS, {"action": MAX_KEY, "key": MAX_KEY}, {}) and all(
+            ACTION_NAME.fullmatch(r["action"]) for r in value
+        )
     if key in ("ai_url", "ai_model", "ai_prompt"):
         return len(value) <= MAX_TEXT
     fields = {"commands": ("phrase", "action", "lang"), "dictionary": ("heard", "write")}.get(key)

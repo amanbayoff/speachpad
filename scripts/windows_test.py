@@ -1,7 +1,7 @@
 """Use the installed program the way a person does and report what really happened.
 
 Runs on a Windows desktop. Usage: windows_test.py <SpeechPad.exe> <step>
-Steps: first-start, offline-start, dictation, window, modes, features, wake, smart, smart-card, selected, texts, tray, measure, autostart, power-failure,
+Steps: first-start, offline-start, dictation, window, modes, features, wake, smart, smart-card, selected, menu, texts, tray, measure, autostart, power-failure,
 update, setup-says <text> (with a setup as the program)
 """
 
@@ -27,6 +27,7 @@ EXE = Path(sys.argv[1])
 TRAY = EXE.with_name("speechpad-tray.exe")
 DATA = Path(os.environ["LOCALAPPDATA"]) / "SpeechPad"
 VK = {"ctrl": 0x11, "alt": 0x12, "space": 0x20, "esc": 0x1B, "r": 0x52, "p": 0x50, "f": 0x46, "up": 0x26, "enter": 0x0D}
+VK |= {"down": 0x28, "left": 0x25, "m": 0x4D, "y": 0x59}
 VK |= {"c": 0x43, "g": 0x47, "j": 0x4A, "k": 0x4B}
 USER = ctypes.windll.user32
 SMART_SECONDS = 25  # How long the dictations for the formatting are.
@@ -1248,6 +1249,202 @@ def selected() -> None:
     stop_all()
 
 
+MENU_TITLE = "SpeechPad: меню"
+
+
+class Menu:
+    """The menu of the program above another program, used with the keyboard."""
+
+    def __init__(self, target: Target):
+        self.target = target
+        self.times: list[float] = []
+
+    @staticmethod
+    def handle() -> int:
+        """Return the window of the menu while it is visible, else 0."""
+        found = USER.FindWindowW(None, MENU_TITLE)
+        return found if found and USER.IsWindowVisible(found) else 0
+
+    def open(self, key: str = "m", seconds: float = 10) -> None:
+        """Press the hotkey and wait until the menu has the keyboard."""
+        hotkey(key)
+        took = self.target.until(self.handle, seconds)
+        self.times.append(took)
+        check("the menu opens", took >= 0, f"{took:.2f} s")
+        front = self.target.until(lambda: USER.GetForegroundWindow() == self.handle(), 3)
+        check("the menu has the keyboard", front >= 0)
+
+    def type(self, *keys: str) -> None:
+        """Press keys one after another."""
+        for key in keys:
+            press(key)
+            release(key)
+            self.target.until(lambda: False, 0.1)
+
+    def search(self, text: str) -> None:
+        """Write into the search and choose what is found."""
+        # Reading a window needs its thread only, the target may wait meanwhile.
+        field = Desktop(backend="uia").window(handle=self.handle()).child_window(control_type="Edit")
+        field.set_edit_text(text)
+        self.target.until(lambda: False, 0.2)
+        self.type("enter")
+
+    def says(self, text: str) -> bool:
+        """Whether the menu shows a text."""
+        return bool(wait(lambda: says(Desktop(backend="uia").window(handle=self.handle()), text), 4))
+
+    def gone(self) -> None:
+        """Check that it is closed and that the program below has the keyboard again."""
+        good = self.target.until(lambda: not self.handle(), 5) >= 0
+        front = lambda: USER.GetForegroundWindow() == int(self.target.root.wm_frame(), 16)  # noqa: E731
+        check("the menu is closed and the other program is in front", good and self.target.until(front, 5) >= 0)
+
+
+def menu() -> None:
+    """One hotkey opens the menu above another program; its actions change, insert and dictate there."""
+    target, own = Target(), "old clipboard"
+    field, shown = target.field, Menu(target)
+    common = {"wizard_done": True, "check_updates": False, "wake_enabled": False, "load": "first", "ui_language": "ru"}
+    settings(
+        **common, hotkey_menu="Ctrl+Alt+M", hotkey_actions=[{"action": "open.history", "key": "Ctrl+Alt+Y"}],
+        hotkey_mode="toggle", smart_always=False, unload_minutes=15, restore_clipboard=True, escape_cancels=True,
+        uz_alphabet="old", add_space=True, profiles=[], snippets=[{"phrase": "manzil", "text": "Toshkent shahri"}],
+    )  # fmt: skip
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"])
+    window().close()
+
+    def put(text: str, before: str = "", after: str = "", mark: bool = True) -> None:
+        """Write a text into the field and select it."""
+        target.click()
+        field.delete("1.0", "end")
+        field.insert("1.0", before + text + after)
+        begin = f"1.0+{len(before)}c"
+        field.mark_set("insert", f"{begin}+{len(text)}c")
+        if mark:
+            field.tag_add("sel", begin, f"{begin}+{len(text)}c")
+        target.root.clipboard_clear()
+        target.root.clipboard_append(own)
+        target.until(lambda: False, 0.3)
+
+    def back(name: str) -> None:
+        check(f"the clipboard is given back: {name}", target.until(lambda: target.held() == own, 5) >= 0, target.held())
+
+    latin, cyrillic = "O'zbekiston yangi yo'lda", "Ўзбекистон янги йўлда"
+    for _ in range(3):
+        put(latin, "Boshi ", " oxiri.")
+        shown.open()
+        if len(shown.times) == 1:
+            check("the menu knows the selected text", shown.says("Выделено слов: 3"))
+            check("the part without internet is there", shown.says("SpeechPad · без интернета"))
+            check("and the other part", shown.says("ИИ · через интернет"))
+            picture("menu-selected")
+        back("while the menu is open")
+        shown.type("enter")
+        took = target.until(lambda: target.text() == f"Boshi {cyrillic} oxiri.", 10)
+        check("the alphabet from the menu", took >= 0, f"{took:.2f} s {target.text()!r}")
+        shown.gone()
+        back("the alphabet from the menu")
+    check("the menu opens in less than a second", sorted(shown.times)[1] < 1, shown.times)
+    put("salom dunyo")
+    shown.open()
+    shown.type("down", "enter")
+    check("the letters from the menu", target.until(lambda: target.text() == "Salom dunyo", 10) >= 0, target.text())
+    shown.gone()
+
+    # Nothing is selected.
+    put("Boshi ", mark=False)
+    shown.open()
+    check("nothing is selected, and the menu says so", shown.says("Текст не выделен"))
+    picture("menu-nothing-selected")
+    shown.type("esc")
+    shown.gone()
+    check("Esc changes nothing", target.text() == "Boshi ")
+    shown.open()
+    shown.search("Фрагменты")
+    shown.type("enter")
+    took = target.until(lambda: target.text() == "Boshi Toshkent shahri ", 10)
+    check("a snippet is written at the cursor", took >= 0, repr(target.text()))
+    shown.gone()
+    back("a snippet")
+    put("", mark=False)
+    shown.open()
+    shown.search("Начать диктовку")
+    target.until(lambda: False, 2)
+    hotkey()
+    check("a dictation from the menu", target.until(target.text) >= 0, repr(target.text()))
+    old = target.text()
+    shown.open()
+    target.until(lambda: False, 1.6)
+    USER.SetCursorPos(target.root.winfo_rootx() + 5, target.root.winfo_rooty() + 5)
+    corner = wait(lambda: Desktop(backend="win32").window(handle=shown.handle()).rectangle(), 2)
+    USER.SetCursorPos(corner.right + 20 if corner.right + 20 < USER.GetSystemMetrics(0) else corner.left - 20, 5)
+    USER.mouse_event(2, 0, 0, 0, 0)
+    USER.mouse_event(4, 0, 0, 0, 0)
+    check("a click outside closes it", target.until(lambda: not shown.handle(), 5) >= 0)
+    check("and changes nothing", target.text() == old)
+
+    # The place changes while the menu is open.
+    put(latin, "Boshi ", " oxiri.")
+    shown.open()
+    back("before the change")
+    field.tag_remove("sel", "1.0", "end")
+    shown.type("enter")
+    check("another selection: the text is in the clipboard", target.until(lambda: target.held() == cyrillic, 10) >= 0)
+    check("and the program says so", told("Окно или выделение изменилось"))
+    check("the field stays", target.text() == f"Boshi {latin} oxiri.", target.text())
+
+    # A terminal.
+    note = DATA / "terminal.txt"
+    note.unlink(missing_ok=True)
+    code = (
+        "import sys,time,pathlib;p=pathlib.Path(sys.argv[1]);p.write_text('runs')\n"
+        "try: time.sleep(600)\nexcept KeyboardInterrupt: p.write_text('stopped')"
+    )
+    console = subprocess.Popen(["conhost.exe", sys.executable, "-c", code, str(note)])
+    handle = wait(lambda: USER.FindWindowW("ConsoleWindowClass", None) if note.exists() else 0, 20)
+    Desktop(backend="win32").window(handle=handle).set_focus()
+    check("the terminal is in front", target.until(lambda: USER.GetForegroundWindow() == handle, 5) >= 0)
+    shown.open()
+    check("the menu knows the terminal", shown.says("Терминал"))
+    shown.type("esc")
+    target.until(lambda: False, 1)
+    check("the program in the terminal goes on", note.read_text() == "runs")
+    console.kill()
+    note.unlink(missing_ok=True)
+
+    # A hotkey of a single action, and rest.
+    target.click()
+    hotkey("y")
+    check("the hotkey of an action opens the history", window(seconds=15) is not None)
+    window().close()
+    target.until(lambda: False, 5)
+    # The engine may still be loaded: it waits without work.
+    cost = busy(program_processes())
+    check("nothing works while nobody uses the program", cost < 1.0, f"{cost} %")
+    stop_all()
+
+    # Only the small program is there.
+    log = DATA / "speechpad.log"
+    log.unlink(missing_ok=True)
+    settings(unload_minutes=5)
+    start(SPEECHPAD_FAKE_MIC=os.environ["TEST_WAV"], SPEECHPAD_TEST_MINUTES_ARE_SECONDS="1")
+    window().close()
+    took = target.until(lambda: trays() and not program_processes(), 60)
+    check("only the small program is there", took >= 0)
+    put(latin, "Boshi ", " oxiri.")
+    shown.open(seconds=60)
+    shown.type("enter")
+    took = target.until(lambda: target.text() == f"Boshi {cyrillic} oxiri.", 20)
+    check("the menu works from the small program", took >= 0, target.text())
+    back("the small program")
+    text = log_text()
+    check("the small program handed it over", "Taken over from the background program: menu" in text)
+    check("the microphone was never on", "Recording started" not in text)
+    settings(hotkey_menu="", hotkey_actions=[], snippets=[], unload_minutes=15)
+    target.root.destroy()
+    stop_all()
+
+
 _NEWEST = "SELECT text, plain FROM history WHERE blocks IS NOT NULL AND id = (SELECT MAX(id) FROM history)"
 
 
@@ -1641,6 +1838,7 @@ say(
     "smart": smart,
     "smart-card": smart_card,
     "selected": selected,
+    "menu": menu,
     "texts": texts,
     "tray": tray,
     "measure": measure,

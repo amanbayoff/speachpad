@@ -159,6 +159,35 @@ def activate(window: int) -> bool:
     return False
 
 
+def bring(window: int) -> bool:
+    """Ask Windows to bring a window to the front, without waiting. Returns False when it is closed."""
+    if not WINDOWS or not ctypes.windll.user32.IsWindow(wintypes.HWND(window)):
+        return False
+    _touch()
+    ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(window))
+    return True
+
+
+def _touch() -> None:
+    """Move the mouse by nothing: Windows gives the front only to the program that had the last input."""
+    event = (_Input * 1)()  # The type 0 is the mouse.
+    ctypes.windll.user32.SendInput(1, event, ctypes.sizeof(_Input))
+
+
+def caret(window: int) -> tuple[int, int, int] | None:
+    """Return the left, the top and the bottom of the text cursor in pixels of the screen, when Windows knows them."""
+    if not WINDOWS or not window:
+        return None
+    thread = ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(window), None)
+    info = _Focus(size=ctypes.sizeof(_Focus))
+    if not ctypes.windll.user32.GetGUIThreadInfo(thread, ctypes.byref(info)) or not info.caret:
+        return None
+    top, bottom = wintypes.POINT(info.rect.left, info.rect.top), wintypes.POINT(info.rect.left, info.rect.bottom)
+    for point in (top, bottom):
+        ctypes.windll.user32.ClientToScreen(wintypes.HWND(info.caret), ctypes.byref(point))
+    return (top.x, top.y, bottom.y) if bottom.y > top.y else None
+
+
 def keys_are_free() -> bool:
     """Whether no key like Ctrl is held: it would turn our keys into another shortcut."""
     return not WINDOWS or not any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MODIFIERS)
