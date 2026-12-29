@@ -99,18 +99,35 @@ class EntryDialog(Dialog):
                 restyle(field, error=not self._value(field))
 
 
-def teach(app, parent, row_id: int, selected: str) -> None:
-    """Ask for the right spelling of a word that was selected in a text."""
+def _spelling(parent, selected: str, hint: str) -> tuple[str, str] | None:
     seen = " ".join(selected.split()).strip(' .,!?:;…«»"()—-')
     fields = [("heard", tr("Сейчас"), seen, None), ("write", tr("Правильно"), seen, None)]
-    hint = tr("Исправленное слово появится в этом тексте и во всех следующих диктовках.")
     dialog = EntryDialog(parent, tr("Добавить в словарь"), fields, hint)
     if seen:
         dialog.fields["write"].setFocus()
         dialog.fields["write"].selectAll()
-    if dialog.exec():
-        values = dialog.values()
-        app.teach_word(row_id, values["heard"], values["write"])
+    if parent is None:  # Above the program where the word was selected.
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+    if not dialog.exec():
+        return None
+    values = dialog.values()
+    return values["heard"], values["write"]
+
+
+def teach(app, parent, row_id: int, selected: str) -> None:
+    """Ask for the right spelling of a word that was selected in a text."""
+    hint = tr("Исправленное слово появится в этом тексте и во всех следующих диктовках.")
+    if words := _spelling(parent, selected, hint):
+        app.teach_word(row_id, *words)
+
+
+def teach_new(app, selected: str) -> None:
+    """Ask for the right spelling of a word that was selected in another program."""
+    if words := _spelling(None, selected, tr("Исправленное слово появится во всех следующих диктовках.")):
+        app.add_word(*words)
 
 
 class NewsDialog(Dialog):

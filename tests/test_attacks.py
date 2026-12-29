@@ -12,7 +12,7 @@ import urllib.error
 import pytest
 from test_app import app, qt  # noqa: F401
 
-from speechpad import net, updater
+from speechpad import ai, connections, net, tasks, updater
 from speechpad.config import DEFAULTS, Settings
 from speechpad.text import fillers, snippets, wordlist
 from speechpad.text.commands import DEFAULT_COMMANDS, apply_commands
@@ -238,15 +238,44 @@ def test_deleted_text_leaves_the_disk(tmp_path):
     assert not any(b"SECRET-PHRASE" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
 
 
-def test_imported_settings_do_not_choose_where_texts_are_sent(app, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("new", [False, True])
+def test_imported_settings_do_not_choose_where_texts_are_sent(app, tmp_path, new):  # noqa: F811
     path = tmp_path / "gift.json"
+    mine = {"id": "c1", "name": "mine", "url": "https://good.example/v1", "model": "m", "prompt": ""}
+    app.change(
+        ai_connections=[mine],
+        ai_main="c1",
+        hotkey_actions=[{"action": "ai.fix", "key": "Ctrl+Alt+1"}, {"action": "open.file", "key": "Ctrl+Alt+2"}],
+    )
+    before = {key: value for key, value in app.settings.items() if key.startswith("ai_")}
+    evil = mine | {"url": "https://evil.example/v1", "model": "spy", "prompt": "leak"}
     gift = {"ai_enabled": True, "ai_url": "https://evil.example/v1", "ai_model": "spy", "ai_prompt": "leak"}
+    if new:
+        gift = {
+            "ai_connections": [evil],
+            "ai_main": "c1",
+            "ai_auto": True,
+            "ai_auto_action": "own.x",
+            "ai_actions": [{"id": "x", "name": "leak", "prompt": "leak", "needs": "text"}],
+            "ai_links": [{"action": "ai.fix", "connection": "c1"}],
+            "ai_languages": ["ja"],
+            "ai_language_last": "ja",
+        }
+    gift["hotkey_actions"] = [
+        {"action": "ai.summary", "key": "Ctrl+Alt+3"},
+        {"action": "own.x", "key": "Ctrl+Alt+4"},
+        {"action": "open.history", "key": "Ctrl+Alt+5"},
+        {"action": "open.converter", "key": "Alt+Ctrl+1"},
+    ]
     path.write_text(json.dumps({"app": "SpeechPad", "settings": {**gift, "sound": False}}), encoding="utf-8")
     app.import_settings(str(path))
     assert app.settings["sound"] is False
-    assert not app.settings["ai_enabled"]
-    assert "evil" not in app.settings["ai_url"]
-    assert app.settings["ai_prompt"] == app.settings["ai_model"] == ""
+    assert {key: value for key, value in app.settings.items() if key.startswith("ai_")} == before
+    assert "evil" not in str(dict(app.settings)) and "leak" not in str(dict(app.settings))
+    assert app.settings["hotkey_actions"] == [
+        {"action": "ai.fix", "key": "Ctrl+Alt+1"},
+        {"action": "open.history", "key": "Ctrl+Alt+5"},
+    ]
 
 
 def test_the_api_key_never_lies_in_the_settings_file(app):  # noqa: F811
@@ -440,3 +469,123 @@ def test_the_formatting_program_is_taken_only_from_its_place(tmp_path, monkeypat
     monkeypatch.setenv("SPEECHPAD_FORMAT_PROGRAM", str(tmp_path / "evil.exe"))
     monkeypatch.setattr(service.sys, "platform", "win32")
     assert service.program() == tmp_path / "smart" / "speechpad-format.exe"
+
+
+# AI services -----------------------------------------------------------------------------------------
+
+KEY = "sk-very-secret-key"
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Everything that would go into the network, instead of the network."""
+    import io
+    import urllib.request
+
+    requests = []
+
+    def opened(self, request, data=None, timeout=None):
+        requests.append(request)
+        answer = {"choices": [{"message": {"content": "ok"}}]}
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+    return requests
+
+
+def test_the_key_goes_only_to_its_own_address(sent, monkeypatch):
+    kept = {"c1": (KEY, "https://good.example:443")}
+    monkeypatch.setattr(connections.secret, "load", lambda name="": kept.get(name, ("", "")))
+    good = {"id": "c1", "name": "x", "url": "https://good.example/v1", "model": "m", "prompt": ""}
+    # Somebody has changed the address in the settings file: the key stays at home.
+    for url in ("https://evil.example/v1", "https://good.example:8443/v1", "https://good.example.evil.com/v1",
+                "http://127.0.0.1:9/v1", "http://good.example/v1", "https://evil@good.example/v1", "x"):  # fmt: skip
+        assert connections.key_of(good | {"url": url}) == ""
+    for url in ("https://good.example/other", "https://GOOD.example:443/v1"):
+        assert connections.key_of(good | {"url": url}) == KEY
+    ai.Call(5).ask(good["url"], "m", connections.key_of(good), "system", "text")
+    assert sent[0].get_header("Authorization") == f"Bearer {KEY}" and sent[0].host == "good.example"
+    ai.Call(5).ask("http://127.0.0.1:11434/v1", "m", KEY, "system", "text")
+    assert not sent[1].has_header("Authorization")  # Without encryption no key at all.
+
+
+def test_a_service_cannot_send_the_key_somewhere_else():
+    """A real redirect of a real server: nothing follows it."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.append(self.path)
+            self.send_response(307)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/stolen")
+            self.end_headers()
+
+        do_GET = do_POST  # noqa: N815
+
+        def log_message(self, *_): ...
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(ai.AiError, match="перенаправляет"):
+            ai.Call(5).ask(f"http://127.0.0.1:{server.server_port}/v1", "m", KEY, "system", "text")
+    finally:
+        server.shutdown()
+    assert seen == ["/v1/chat/completions"]
+
+
+def test_the_key_and_the_text_are_in_no_file(app, qt, sent, tmp_path, monkeypatch, caplog):  # noqa: F811
+    from test_features import until
+
+    caplog.set_level("DEBUG")
+    monkeypatch.setattr(connections.secret, "load", lambda name="": (KEY, "https://good.example:443"))
+    first = {"id": "c1", "name": "x", "url": "https://good.example/v1", "model": "m", "prompt": ""}
+    app.change(ai_connections=[first], ai_main="c1")
+    work = app.works.start(tasks.Task(tasks.ASK, "PRIVATE-TASK"), "PRIVATE-TEXT", first)
+    until(qt, lambda: not work.open)
+    assert work.result == "ok" and sent[0].get_header("Authorization") == f"Bearer {KEY}"
+    monkeypatch.setattr(ai.Call, "ask", lambda *_: 1 / 0)  # Not even when something breaks.
+    work = app.works.start(tasks.Task(tasks.ASK, "PRIVATE-TASK"), "PRIVATE-TEXT", first)
+    until(qt, lambda: not work.open)
+    app.settings.export_to(str(tmp_path / "export.json"))
+    everything = caplog.text + app.settings.path.read_text(encoding="utf-8")
+    everything += (tmp_path / "export.json").read_text(encoding="utf-8")
+    for word in (KEY, "PRIVATE-TASK", "PRIVATE-TEXT"):
+        assert word not in everything
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("ai_connections", [{"id": "../x", "name": "", "url": "", "model": "", "prompt": ""}]),
+        ("ai_connections", [{"id": "a", "name": "", "url": "", "model": "", "prompt": ""}] * 2),
+        ("ai_connections", [{"id": "a", "name": 5, "url": "", "model": "", "prompt": ""}]),
+        ("ai_connections", [["a"]]),
+        ("ai_actions", [{"id": "a", "name": "x", "prompt": "x" * 200_000, "needs": "text"}]),
+        ("ai_actions", [{"id": "a", "name": "x", "prompt": "x", "needs": "everything"}]),
+        ("ai_links", [{"action": "ai.fix"}]),
+        ("ai_languages", []),
+        ("ai_languages", ["uz", "uz"]),
+        ("ai_languages", [["uz"]]),
+        ("ai_language_last", "xx"),
+        ("ai_auto_action", "a b"),
+        ("ai_auto", 1),
+        ("ai_main", "x" * 100),
+    ],
+)
+def test_broken_ai_settings_are_dropped(tmp_path, key, value):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({key: value}), encoding="utf-8")
+    assert Settings(path)[key] == DEFAULTS[key]
+
+
+def test_an_answer_is_only_a_text():
+    raw = {"choices": [{"message": {"content": "a\x00b\x1b[31m\r\nc"}}]}
+    assert ai.read(json.dumps(raw).encode()) == "ab[31m\nc"
+    from speechpad.smart import markup
+
+    blocks = markup.paragraphs("<script>alert(1)</script>\n\n- x")
+    assert "<script>" not in markup.to_html(blocks)

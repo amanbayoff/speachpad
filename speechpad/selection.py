@@ -7,8 +7,10 @@ here waits: the steps are generators, and a timer goes on with them only while t
 import logging
 import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from PySide6.QtCore import QMimeData, QObject, QTimer
+from PySide6.QtCore import QMimeData, QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from speechpad.i18n import tr
@@ -22,6 +24,8 @@ FORMAT, ALPHABET, CASE = SELECTED.values()
 TICK_MS = 10
 KEY_SECONDS = 1.0  # So long the person may still hold the hotkey.
 COPY_SECONDS = 1.5  # A program that has not copied until then has no selected text.
+QUICK_SECONDS = 0.25  # The menu does not wait longer for a selected text. It may still come later.
+BACK_SECONDS = 1.5  # The window where the person was has to be in front again until then.
 SELECT_SECONDS = 0.12  # The program puts the text in its place before it is selected again.
 MOST = 200_000  # Characters.
 MOST_SELECTED = 1000  # A longer text is not selected again: that needs a key press for every character.
@@ -48,6 +52,32 @@ class Refused(Exception):
 
 def _nothing() -> Refused:
     return Refused(tr("Сначала выделите текст"))
+
+
+def _no_terminal() -> Refused:
+    return Refused(tr("В терминале это не работает: Ctrl+C остановил бы запущенную программу"))
+
+
+def _changed() -> Refused:
+    return Refused(tr("Окно или выделение изменилось, текст не изменён"), "warning")
+
+
+def _changed_with_text() -> Refused:
+    return Refused(
+        tr("Окно или выделение изменилось. Готовый текст в буфере обмена: вставьте его, где нужно."), "warning"
+    )
+
+
+@dataclass
+class Place:
+    """Where the person was when the menu was opened, and what was selected there."""
+
+    window: int = 0
+    focus: int = 0
+    text: str = ""
+    why: str = ""  # Why there is no text to work on.
+    terminal: bool = False
+    own: object = None  # A field of our own window: see `ui/own_text.py`.
 
 
 def _whole_line(data: QMimeData, text: str, program: str) -> bool:
@@ -84,6 +114,8 @@ def text_of(data: QMimeData, program: str = "") -> str:
 class Selection(QObject):
     """Changes the selected text of the program in front, one request at a time."""
 
+    idle = Signal()  # Nothing is going on any more.
+
     def __init__(self, app):
         super().__init__(app)
         self._app = app
@@ -91,6 +123,9 @@ class Selection(QObject):
         self._number = 0
         self.formatting = False  # The model works on the text.
         self._window = self._focus = 0
+        self._own = None  # The field when the text is in our own window.
+        self.own_text: Callable = lambda: None  # Finds that field. The windows bring it with them.
+        self._settled = False  # Nobody waits for a copied text any more.
         self._saved: QMimeData | None = None  # The clipboard of the person while something else is in it.
         self._timer = QTimer(self, interval=TICK_MS, timeout=self._go)
         app.formatter.done.connect(self._answered)
@@ -104,10 +139,39 @@ class Selection(QObject):
         """Change the selected text. `window` is where the person was when the background program noticed the hotkey."""
         if self.busy:  # The hotkey was pressed twice.
             return
-        self._steps = self._change(action, window)
+        self._begin(self._change(action, window))
+
+    def _begin(self, steps) -> bool:
+        if self.busy:
+            return False
+        self._own, self._settled, self._steps = None, False, steps
         self._go()
         if self.busy and not self.formatting:
             self._timer.start()
+        return True
+
+    # For the menu ------------------------------------------------------------------------------
+
+    def look(self, window: int, show: Callable[[Place, bool], None], copy: bool = True) -> bool:
+        """Find out where the person is and what is selected there. `show` gets it, twice when the text
+        comes late: first without it and `False`, then as it is and `True`."""
+        return self._begin(self._look(window, show, copy))
+
+    def settle(self) -> None:
+        """Do not wait for a selected text any longer."""
+        self._settled = True
+
+    def use(self, action: str, place: Place) -> bool:
+        """Change the text that was found by `look`."""
+        return self._begin(self._use(action, place))
+
+    def put(self, place: Place, text: str, blocks: list | None = None) -> bool:
+        """Write a text over the selected one, or at the cursor when nothing was selected."""
+        return self._begin(self._put(place, text, blocks or []))
+
+    def back(self, place: Place, then: Callable[[], None]) -> bool:
+        """Go back to the window of the person and do something there."""
+        return self._begin(self._return(place, then))
 
     def cancel(self) -> None:
         """Stop the formatting. The text stays as it is."""
@@ -139,6 +203,7 @@ class Selection(QObject):
         self._steps, self.formatting = None, False
         self._give_back()
         self._app.used()
+        self.idle.emit()
 
     def _give_back(self) -> None:
         saved, self._saved = self._saved, None
@@ -155,24 +220,132 @@ class Selection(QObject):
         if not self._window or window and window != self._window:
             raise _nothing()
         if desktop.is_ours(self._window):
-            raise Refused(tr("Для текста внутри SpeechPad есть страница «Конвертер»"))
-        profile = app.profile(self._window)
-        if desktop.is_terminal(self._window) or profile and profile["paste"] == "ctrl_shift_v":
-            raise Refused(tr("В терминале это не работает: Ctrl+C остановил бы запущенную программу"))
-        if action == FORMAT and not service.ready():
-            app.smart_model_needed.emit()
-            raise Refused(tr("Модель форматирования не загружена"), "warning")
+            self._own = self.own_text()
+            if self._own is None or not self._own.text.strip():
+                raise Refused(tr("Для текста внутри SpeechPad есть страница «Конвертер»"))
+        elif self.is_terminal(self._window):
+            raise _no_terminal()
+        if action == FORMAT:
+            self._need_model()
         self._focus = desktop.focus(self._window)
         text = yield from self._copied()
         if action == FORMAT:
             yield from self._format(text)
             return
-        new = next_case(text) if action == CASE else other_alphabet(text, app.settings["uz_alphabet"])
+        new = self._new(action, text)
+        self._paste(new)
+        if action == CASE and self._focus and not self._own and len(new) <= MOST_SELECTED:
+            yield from self._select_again(new)
+
+    def _new(self, action: str, text: str) -> str:
+        new = next_case(text) if action == CASE else other_alphabet(text, self._app.settings["uz_alphabet"])
         if new == text:
             raise Refused(tr("В этом тексте нечего менять"))
-        self._paste(new)
-        if action == CASE and self._focus and len(new) <= MOST_SELECTED:
+        return new
+
+    def _need_model(self) -> None:
+        if not service.ready():
+            self._app.smart_model_needed.emit()
+            raise Refused(tr("Модель форматирования не загружена"), "warning")
+
+    def is_terminal(self, window: int) -> bool:
+        """Whether Ctrl+C would stop a program in this window, and a new line would start one."""
+        profile = self._app.profile(window)
+        return desktop.is_terminal(window) or bool(profile and profile["paste"] == "ctrl_shift_v")
+
+    def _look(self, window: int, show: Callable[[Place, bool], None], copy: bool):
+        self._window = desktop.foreground()
+        self._focus = desktop.focus(self._window)
+        place = Place(self._window, self._focus, why=str(_nothing()))
+        if self._window and desktop.is_ours(self._window):
+            place.own = self.own_text()
+            if place.own and place.own.text.strip():
+                place.text, place.why = place.own.text[:MOST], ""
+        elif self._window and self.is_terminal(self._window):
+            place.terminal, place.why = True, str(_no_terminal())
+        elif self._window and copy:
+            try:
+                place.text = yield from self._copied(lambda: show(place, False))
+                place.why = ""
+            except Refused as reason:
+                place.why = str(reason)
+        show(place, True)
+
+    def _enter(self, place: Place) -> None:
+        self._window, self._focus, self._own = place.window, place.focus, place.own
+
+    def _back(self):
+        """Bring the window of the person to the front again."""
+        if self._own:
+            self._own.focus()
+            return
+        end, asked = time.monotonic() + BACK_SECONDS, False
+        while not self._same_place:
+            if desktop.foreground() != self._window and not asked:
+                asked = desktop.bring(self._window)
+                if not asked:  # It is closed.
+                    raise _nothing()
+            if time.monotonic() > end:
+                raise _nothing()
+            yield
+
+    def _use(self, action: str, place: Place):
+        self._enter(place)
+        if action == FORMAT:
+            self._need_model()
+            try:
+                yield from self._back()
+            except Refused:
+                raise _changed() from None
+            yield from self._format(place.text)
+            return
+        new = self._new(action, place.text)
+        yield from self._exchange(place.text, new, [], back=True)
+        if action == CASE and self._focus and not self._own and len(new) <= MOST_SELECTED:
             yield from self._select_again(new)
+
+    def _put(self, place: Place, text: str, blocks: list):
+        self._enter(place)
+        if place.text:
+            yield from self._exchange(place.text, text, blocks, back=True)
+            return
+        try:
+            yield from self._back()
+        except Refused:
+            self._leave(text, blocks)
+        if self._own:
+            self._paste(text)
+            return
+        if place.terminal:  # It would run every line as a command.
+            text, blocks = " ".join(text.split()), []
+        if not self._app.type_text(text, blocks):
+            self._leave(text, blocks)
+
+    def _return(self, place: Place, then: Callable[[], None]):
+        self._enter(place)
+        try:
+            yield from self._back()
+        except Refused:
+            pass  # It is closed: what comes next tells the person what is missing.
+        then()
+
+    def _leave(self, text: str, blocks: list) -> None:
+        """There is no place for a text any more: the person gets it in the clipboard."""
+        self._saved = None
+        self._app.copy(text, blocks)
+        raise _changed_with_text() from None
+
+    def _exchange(self, old: str, new: str, blocks: list, back: bool = False):
+        """Write a new text over the old one, but only if the old one is still selected in the same place."""
+        app = self._app
+        try:
+            if back:
+                yield from self._back()
+            if app.recording or app.recognising or not self._same_place or (yield from self._copied()) != old:
+                raise _nothing()
+        except Refused:
+            self._leave(new, blocks)
+        self._paste(new, markup.to_html(blocks) if markup.structured(blocks) else "")
 
     def _free_keys(self):
         end = time.monotonic() + KEY_SECONDS
@@ -184,10 +357,17 @@ class Selection(QObject):
 
     @property
     def _same_place(self) -> bool:
+        if self._own:
+            return self._own.same
         return desktop.foreground() == self._window and desktop.focus(self._window) == self._focus
 
-    def _copied(self):
-        """Press Ctrl+C and return the text. From here on `_saved` holds the clipboard of the person."""
+    def _copied(self, late: Callable[[], None] | None = None):
+        """Press Ctrl+C and return the text. From here on `_saved` holds the clipboard of the person.
+
+        `late` is called once when the text does not come at once.
+        """
+        if self._own:
+            return self._own.text
         yield from self._free_keys()
         if not desktop.clipboard_answers():
             raise Refused(tr("Буфер обмена занят другой программой. Попробуйте ещё раз."), "warning")
@@ -198,11 +378,15 @@ class Selection(QObject):
         if lent:  # Our last text is still in the clipboard: it must go in any case.
             self._saved = saved
         number = desktop.clipboard_number()
-        end = time.monotonic() + COPY_SECONDS
+        begin = time.monotonic()
+        end = begin + COPY_SECONDS
         desktop.press_copy()
         while (now := desktop.clipboard_number()) == number:
-            if time.monotonic() > end:
+            if time.monotonic() > end or self._settled:
                 raise _nothing()
+            if late and time.monotonic() > begin + QUICK_SECONDS:
+                late()
+                late = None
             yield
         self._saved = saved
         while True:  # A program puts one format after another there.
@@ -216,6 +400,11 @@ class Selection(QObject):
         return text_of(QGuiApplication.clipboard().mimeData(), desktop.program(self._window))
 
     def _paste(self, text: str, html: str = "") -> None:
+        if self._own:
+            if not self._own.put(text):
+                self._app.copy(text, [])
+                raise Refused(tr("Этот текст нельзя изменить здесь. Готовый текст в буфере обмена."))
+            return
         if not self._same_place:
             raise _nothing()
         saved, self._saved = self._saved, None
@@ -260,13 +449,4 @@ class Selection(QObject):
             raise Refused(tr("Текст уже в порядке"))
         start = text.index(core)
         plain = text[:start] + body + text[start + len(core) :]
-        try:
-            if app.recording or app.recognising or not self._same_place or (yield from self._copied()) != text:
-                raise _nothing()
-        except Refused:
-            self._saved = None
-            app.copy(plain, blocks)
-            raise Refused(
-                tr("Окно или выделение изменилось. Готовый текст в буфере обмена: вставьте его, где нужно."), "warning"
-            ) from None
-        self._paste(plain, markup.to_html(blocks) if markup.structured(blocks) else "")
+        yield from self._exchange(text, plain, blocks)

@@ -32,8 +32,8 @@ pub struct Texts {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub texts: Texts,
-    /// Name and combination of the hotkey for each of `SLOTS`.
-    pub keys: [Option<(String, Key)>; SLOTS.len()],
+    /// The hotkeys that can be used.
+    pub keys: Vec<Binding>,
     pub hold: bool,
     pub escape: bool,
     pub sound: bool,
@@ -42,17 +42,59 @@ pub struct Settings {
     pub program_needed: bool,
 }
 
-/// The settings that hold the keys, in the order of `Settings::keys`.
-pub const SLOTS: [&str; 7] =
-    ["hotkey", "hotkey2", "hotkey_paste", "smart_hotkey", "smart_selected_hotkey", "hotkey_alphabet", "hotkey_case"];
+/// The settings that hold one key each, their numbers as in `speechpad/win/hotkey.py`, and what the program is asked
+/// to do instead of recording: paste the last text, change the selected one or open the menu.
+pub const SLOTS: [(&str, i32, Option<&str>); 8] = [
+    ("hotkey", 1, None),
+    ("hotkey2", 4, None),
+    ("hotkey_paste", 5, Some("paste")),
+    ("smart_hotkey", 6, None),
+    ("smart_selected_hotkey", 7, Some("selected")),
+    ("hotkey_alphabet", 8, Some("selected")),
+    ("hotkey_case", 9, Some("selected")),
+    ("hotkey_menu", 10, Some("menu")),
+];
 
-/// What the program is asked to do instead of recording: paste the last text or change the selected one.
-pub fn errand(slot: usize) -> Option<&'static str> {
-    match slot {
-        2 => Some("paste"),
-        4..=6 => Some("selected"),
-        _ => None,
+/// The hotkeys for single actions of the menu: rows of the setting `hotkey_actions`.
+const FIRST_ACTION: i32 = 20;
+const MOST_ACTIONS: usize = 24;
+
+/// One hotkey.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    /// The number for `RegisterHotKey`.
+    pub id: i32,
+    /// The setting, or `action:<name>`.
+    pub slot: String,
+    /// The combination as the person sees it.
+    pub name: String,
+    pub key: Key,
+    /// `None` for a recording.
+    pub errand: Option<&'static str>,
+}
+
+/// Whether the name of an action is safe to be a part of a message.
+fn is_name(text: &str) -> bool {
+    (1..=40).contains(&text.len())
+        && text.bytes().all(|sign| matches!(sign, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-'))
+}
+
+/// Read the rows of `hotkey_actions`.
+fn actions(rows: &Value, data: &Value) -> Vec<Binding> {
+    let recording = |name: &str| data["recording_actions"].as_array().is_some_and(|all| all.iter().any(|a| a == name));
+    let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut found: Vec<Binding> = Vec::new();
+    for row in rows.iter().take(MOST_ACTIONS) {
+        let (Some(action), Some(name)) = (row["action"].as_str(), row["key"].as_str()) else { continue };
+        let slot = format!("action:{action}");
+        let Some(key) = parse(name, data) else { continue };
+        if !is_name(action) || found.iter().any(|other| other.slot == slot) {
+            continue;
+        }
+        let errand = (!recording(action)).then_some("action");
+        found.push(Binding { id: FIRST_ACTION + found.len() as i32, slot, name: name.to_owned(), key, errand });
     }
+    found
 }
 
 /// Return the combination, or `None` when it is not usable.
@@ -96,10 +138,15 @@ impl Settings {
                 failed: word("failed"),
                 old_processor: word("old_processor"),
             },
-            keys: SLOTS.map(|slot| {
-                let name = text(slot);
-                parse(&name, &data).map(|key| (name, key))
-            }),
+            keys: SLOTS
+                .iter()
+                .filter_map(|(slot, id, errand)| {
+                    let name = text(slot);
+                    let key = parse(&name, &data)?;
+                    Some(Binding { id: *id, slot: (*slot).to_owned(), name, key, errand: *errand })
+                })
+                .chain(actions(&value("hotkey_actions"), &data))
+                .collect(),
             hold: text("hotkey_mode") == "hold",
             escape: on("escape_cancels"),
             sound: on("sound"),
@@ -153,8 +200,8 @@ mod tests {
     fn broken_settings_become_the_defaults() {
         for text in [None, Some("{broken"), Some("[]"), Some("7"), Some(r#"{"hotkey": 5, "sound": "yes"}"#)] {
             let settings = Settings::new(text);
-            assert_eq!(settings.keys[0].as_ref().unwrap().0, "Ctrl+Alt+Space");
-            assert!(settings.keys[1..].iter().all(Option::is_none));
+            assert_eq!(settings.keys[0].name, "Ctrl+Alt+Space");
+            assert_eq!(settings.keys.len(), 1);
             assert!(!settings.hold && settings.escape && settings.sound && settings.program_needed);
             assert_eq!(settings.texts.quit, "Выход");
         }
@@ -165,9 +212,10 @@ mod tests {
         let text = r#"{"ui_language": "uz", "hotkey": "F8", "hotkey2": "Ctrl+Alt+R", "smart_hotkey": "Shift+F9", "hotkey_mode": "hold",
             "escape_cancels": false, "sound": false, "microphone": "Микрофон (USB)", "wizard_done": true}"#;
         let settings = Settings::new(Some(text));
-        assert_eq!(settings.keys[0].as_ref().unwrap().1, Key { modifiers: 0, code: 0x77 });
-        assert_eq!(settings.keys[1].as_ref().unwrap().0, "Ctrl+Alt+R");
-        assert_eq!(settings.keys[3].as_ref().unwrap().1, Key { modifiers: 4, code: 0x78 });
+        assert_eq!((settings.keys[0].id, settings.keys[0].key), (1, Key { modifiers: 0, code: 0x77 }));
+        assert_eq!((settings.keys[1].id, settings.keys[1].name.as_str()), (4, "Ctrl+Alt+R"));
+        assert_eq!((settings.keys[2].id, settings.keys[2].key), (6, Key { modifiers: 4, code: 0x78 }));
+        assert_eq!(settings.keys.len(), 3);
         assert!(settings.hold && !settings.escape && !settings.sound && !settings.program_needed);
         assert_eq!(settings.microphone, "Микрофон (USB)");
         assert_eq!(settings.texts.quit, "Chiqish");
@@ -179,14 +227,38 @@ mod tests {
 
     #[test]
     fn only_dictation_needs_the_microphone() {
-        for (slot, name) in SLOTS.iter().enumerate() {
-            let wanted = match *name {
+        for (name, _, errand) in SLOTS {
+            let wanted = match name {
                 "hotkey_paste" => Some("paste"),
                 "smart_selected_hotkey" | "hotkey_alphabet" | "hotkey_case" => Some("selected"),
+                "hotkey_menu" => Some("menu"),
                 _ => None,
             };
-            assert_eq!(errand(slot), wanted, "{name}");
+            assert_eq!(errand, wanted, "{name}");
         }
+    }
+
+    #[test]
+    fn actions_of_the_menu_have_their_own_hotkeys() {
+        let text = r#"{"hotkey_menu": "Ctrl+Alt+M", "hotkey_actions": [
+            {"action": "ai.fix", "key": "Ctrl+Alt+F"}, {"action": "ai.fix", "key": "Ctrl+Alt+G"},
+            {"action": "bad\" x", "key": "Ctrl+Alt+H"}, {"action": "ai.ask", "key": "A"}, 7, {"action": "x"},
+            {"action": "ai.speak", "key": "F7"}, {"action": "own.a1", "key": "F6"}]}"#;
+        let settings = Settings::new(Some(text));
+        let found: Vec<_> = settings.keys.iter().map(|key| (key.id, key.slot.as_str(), key.errand)).collect();
+        let wanted = [
+            (1, "hotkey", None),
+            (10, "hotkey_menu", Some("menu")),
+            (20, "action:ai.fix", Some("action")),
+            (21, "action:ai.speak", None),
+            (22, "action:own.a1", Some("action")),
+        ];
+        assert_eq!(found, wanted);
+        let row = r#"{"action": "own.NUMBER", "key": "Ctrl+Alt+F"}"#;
+        let many: Vec<String> = (0..90).map(|number| row.replace("NUMBER", &number.to_string())).collect();
+        let text = format!(r#"{{"hotkey_actions": [{}]}}"#, many.join(","));
+        assert_eq!(Settings::new(Some(&text)).keys.len(), 1 + MOST_ACTIONS);
+        assert_eq!(Settings::new(Some(r#"{"hotkey_actions": {"action": 1}}"#)).keys.len(), 1);
     }
 
     #[test]

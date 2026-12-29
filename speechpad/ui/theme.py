@@ -12,13 +12,13 @@ LIGHT = {
     "bg": "#F3F3F3", "layer": "#F9F9F9", "surface": "#FFFFFF", "surface2": "#F6F6F6", "subtle": "#E9E9E9",
     "text": "#1B1B1B", "muted": "#5F5F5F", "line": "#E5E5E5", "edge": "#CFCFCF", "accent": "#0F6CBD",
     "accent2": "#E6F0FA", "hover": "#2B7CC4", "active": "#115EA3", "on": "#FFFFFF",
-    "green": "#0F7B0F", "red": "#C42B1C", "amber": "#9D5D00", "off": "#8A8A8A",
+    "green": "#0F7B0F", "red": "#C42B1C", "amber": "#9D5D00", "off": "#8A8A8A", "violet": "#7A45C9",
 }  # fmt: skip
 DARK = {
     "bg": "#202020", "layer": "#272727", "surface": "#2D2D2D", "surface2": "#343434", "subtle": "#333333",
     "text": "#F5F5F5", "muted": "#B4B4B4", "line": "#3D3D3D", "edge": "#4A4A4A", "accent": "#60CDFF",
     "accent2": "#1D3C4C", "hover": "#58BCEA", "active": "#4FA9D3", "on": "#00243B",
-    "green": "#6CCB5F", "red": "#FF99A4", "amber": "#FCE100", "off": "#7D7D7D",
+    "green": "#6CCB5F", "red": "#FF99A4", "amber": "#FCE100", "off": "#7D7D7D", "violet": "#C5A6FF",
 }  # fmt: skip
 LOGO = {False: "#2878E8", True: "#D94A4A"}
 colors = dict(LIGHT)
@@ -56,6 +56,14 @@ _ICONS = {
     "edit": "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
     "delete": "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
     "play": "M8 5l11 7-11 7z",
+    "case": "M3 18 7.5 6 12 18M4.5 14h6M20.5 11v7M20.5 14.5a3 3 0 1 0-6 0 3 3 0 0 0 6 0",
+    "window": "M3 5h18v14H3zM3 9h18M6 7h.1M8.5 7h.1",
+    "check": "M5 12.5l4.5 4.5L19 7.5",
+    "undo": "M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3",
+    "plug": "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+    "right": "M9 6l6 6-6 6",
+    "left": "M15 6l-6 6 6 6",
+    "search": "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 20 20",
     "upload": "M12 16V5M7.5 9.5 12 5l4.5 4.5M4 19h16",
 }
 
@@ -244,6 +252,15 @@ QHeaderView::section { background: @surface2; color: @muted; border: none; borde
 #drop { background: @surface; border: 1px dashed @off; border-radius: 8px; }
 #drop[over="true"] { background: @accent2; border: 2px solid @accent; }
 #preview { font-size: 14px; }
+#palette { background: @bg; border: 1px solid @edge; border-radius: 10px; }
+#paletteSearch { font-size: 16px; min-height: 28px; }
+#palettePart { background: @surface; border: 1px solid @line; border-radius: 8px; }
+#palettePart QListWidget { background: transparent; border: none; padding: 0; }
+#offlineTitle { font-weight: 600; color: @green; }
+QPushButton#offlineTab, QPushButton#onlineTab { font-weight: 600; padding: 6px 16px; }
+QPushButton#offlineTab:checked { color: @green; border: 2px solid @green; }
+QPushButton#onlineTab:checked { color: @violet; border: 2px solid @violet; }
+#onlineTitle { font-weight: 600; color: @violet; }
 #floating { background: @surface; border: 1px solid @edge; border-radius: 8px; }
 QPushButton#floatStop, QPushButton#floatCancel { border: none; border-radius: 15px; min-height: 30px; max-height: 30px;
     min-width: 36px; max-width: 36px; padding: 0; }

@@ -1,6 +1,6 @@
 //! The hidden window: icon, menu, hotkeys. It sleeps in `MsgWaitForMultipleObjects` until something happens.
 
-use crate::config::{SLOTS, Settings, data_folder, errand, server_name};
+use crate::config::{Binding, Settings, data_folder, server_name};
 use crate::pipe::{News, Pipe};
 use crate::session::{CANCEL, END, FREE, Outbox, QUIT};
 use crate::sound::Capture;
@@ -36,8 +36,7 @@ const START_ITEM: usize = 2;
 const STOP_ITEM: usize = 3;
 const QUIT_ITEM: usize = 4;
 
-/// The numbers of the hotkeys, as in `speechpad/win/hotkey.py`.
-const KEY_IDS: [i32; SLOTS.len()] = [1, 4, 5, 6, 7, 8, 9];
+/// The numbers of Esc, as in `speechpad/win/hotkey.py`.
 const ESCAPES: [i32; 2] = [2, 3];
 
 const HELD_TIMER: usize = 1;
@@ -290,8 +289,7 @@ impl State {
 
     fn take_keys(&mut self) {
         let mut busy = None;
-        for (id, key) in KEY_IDS.iter().zip(&self.settings.keys) {
-            let Some((name, key)) = key else { continue };
+        for Binding { id, name, key, .. } in &self.settings.keys {
             let _ = unsafe { UnregisterHotKey(Some(self.window), *id) };
             let flags = HOT_KEY_MODIFIERS(key.modifiers) | MOD_NOREPEAT;
             if unsafe { RegisterHotKey(Some(self.window), *id, flags, key.code) }.is_err() {
@@ -317,7 +315,7 @@ impl State {
     /// Esc stays here until the end of the recording: between two owners a press would get lost.
     fn release_keys(&mut self) {
         self.held = None;
-        for id in &KEY_IDS {
+        for Binding { id, .. } in &self.settings.keys {
             let _ = unsafe { UnregisterHotKey(Some(self.window), *id) };
         }
         for timer in [HELD_TIMER, KEYS_TIMER] {
@@ -337,28 +335,30 @@ impl State {
         if ESCAPES.contains(&id) {
             return self.stop(CANCEL);
         }
-        let Some(slot) = KEY_IDS.iter().position(|known| *known == id) else { return };
+        let Some(binding) = self.settings.keys.iter().find(|known| known.id == id).cloned() else { return };
         match &self.session {
-            None => self.begin(slot, true),
-            Some(session) if session.capture.is_some() && errand(slot).is_none() => self.stop(END),
+            None => self.begin(Some(binding)),
+            Some(session) if session.capture.is_some() && binding.errand.is_none() => self.stop(END),
             Some(_) => {} // The program is on its way.
         }
     }
 
-    /// Turn the microphone on and start the program at the same time.
-    fn begin(&mut self, slot: usize, by_key: bool) {
+    /// Start SpeechPad because of a hotkey, or for a recording from the menu of the icon. The microphone is on at once.
+    fn begin(&mut self, binding: Option<Binding>) {
+        let by_key = binding.is_some();
         // Of our own windows only the menu can be in front.
         let front = unsafe { GetForegroundWindow() };
         let front = if by_key && front != self.window { front.0 as isize } else { 0 };
-        let key = self.settings.keys[slot].as_ref().map(|(_, key)| *key);
-        let held = by_key && self.settings.hold && errand(slot).is_none();
+        let (slot, key, errand) =
+            binding.map_or(("hotkey".to_owned(), None, None), |b| (b.slot, Some(b.key), b.errand));
+        let held = by_key && self.settings.hold && errand.is_none();
         let header = move |state: &str| {
-            format!(r#"{{"slot": "{}", "window": {front}, "held": {held}, "state": "{state}"}}"#, SLOTS[slot])
+            format!(r#"{{"slot": "{slot}", "window": {front}, "held": {held}, "state": "{state}"}}"#)
         };
         let Ok(pipe) = Pipe::new() else { return };
         let outbox = Arc::new(Outbox::default());
         let window = self.window.0 as isize;
-        let capture = if let Some(errand) = errand(slot) {
+        let capture = if let Some(errand) = errand {
             outbox.push(crate::session::START, header(errand).as_bytes());
             outbox.close();
             None
@@ -549,7 +549,7 @@ fn show_menu() {
     };
     with(|state| match choice {
         OPEN_ITEM => state.open(),
-        START_ITEM if state.session.is_none() => state.begin(0, false),
+        START_ITEM if state.session.is_none() => state.begin(None),
         STOP_ITEM => state.stop(END),
         QUIT_ITEM => state.quit(),
         _ => {}

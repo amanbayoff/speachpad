@@ -4,16 +4,19 @@ import copy
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
-from speechpad import computer, wake_words
+from speechpad import computer, connections, wake_words
 from speechpad.i18n import UI_LANGUAGES, tr
 from speechpad.languages import LANGUAGES
 from speechpad.paths import data_dir
+from speechpad.tasks import FIX, TARGETS
 from speechpad.text.commands import ACTIONS, COMMANDS_VERSION, DEFAULT_COMMANDS, with_new
 from speechpad.text.fillers import DEFAULT_FILLERS, MAX_FILLER, MAX_FILLERS, PLACES
 from speechpad.text.learn import MAX_REJECTED, MOST_LETTERS
 from speechpad.text.snippets import MAX_PHRASE, MAX_SNIPPETS, MAX_TEXT
+from speechpad.win.hotkey import ACTION_NAME, MOST_ACTIONS
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +34,11 @@ DEFAULTS = {
     "hotkey_paste": "",
     "hotkey_alphabet": "",
     "hotkey_case": "",
+    "hotkey_menu": "",
+    "hotkey_actions": [],  # Rows with the name of an action of the menu and its key.
+    "menu_hidden": [],  # Names of actions.
+    "menu_order": [],
+    "menu_offered": False,  # The home page has told about the menu.
     "add_space": True,
     "restore_clipboard": True,
     "output": "e2e",
@@ -69,10 +77,14 @@ DEFAULTS = {
     "profiles_enabled": True,
     "profiles": [],
     "click_play": True,
-    "ai_enabled": False,
-    "ai_url": "http://127.0.0.1:11434/v1",
-    "ai_model": "",
-    "ai_prompt": "",
+    "ai_connections": [],  # Without the keys: see `connections.py`.
+    "ai_main": "",
+    "ai_actions": [],  # Those that the person has made.
+    "ai_links": [],  # Actions with a connection of their own.
+    "ai_languages": ["uz", "ru", "en", "kk"],  # In the menu of the translation.
+    "ai_language_last": "",
+    "ai_auto": False,  # Send every dictation to the main service.
+    "ai_auto_action": FIX,
     "smart_always": False,
     "smart_hotkey": "",
     "smart_selected_hotkey": "",
@@ -88,7 +100,15 @@ DEFAULTS = {
 MAX_ROWS = 2000
 MAX_FILE = 5 * 2**20
 MAX_PROFILES = 100
+MAX_ACTIONS = 200  # Of the menu, with those of the person.
 MAX_NAME = 260
+MAX_KEY = 40
+MAX_OWN = 50  # Actions that the person has made.
+MAX_TITLE = 80
+MAX_ADDRESS = 500
+_ID = re.compile("[a-z0-9]{1,30}")
+# What versions before 1.6.0 knew about their only service.
+_OLD_AI = {"ai_enabled": False, "ai_url": connections.DEFAULT_URL, "ai_model": "", "ai_prompt": ""}
 _CHOICES = {
     "uz_alphabet": ("old", "new", "cyrillic"),
     "hotkey_mode": ("toggle", "hold"),
@@ -126,6 +146,11 @@ def _rows(value: list, limit: int, texts: dict[str, int], choices: dict[str, tup
     )
 
 
+def _own_names(rows: list) -> bool:
+    names = [row["id"] for row in rows]
+    return len(set(names)) == len(names) and all(map(_ID.fullmatch, names))
+
+
 def _valid(key: str, value) -> bool:
     default = DEFAULTS[key]
     if type(value) is not type(default):
@@ -158,8 +183,29 @@ def _valid(key: str, value) -> bool:
         return _rows(value, MAX_FILLERS, {"word": MAX_FILLER}, {"lang": ("all", "uz", "ru", "kk"), "where": PLACES})
     if key == "profiles":
         return _rows(value, MAX_PROFILES, {"exe": MAX_NAME}, PROFILE)
-    if key in ("ai_url", "ai_model", "ai_prompt"):
-        return len(value) <= MAX_TEXT
+    if key in ("menu_hidden", "menu_order"):
+        return len(value) <= MAX_ACTIONS and all(isinstance(v, str) and ACTION_NAME.fullmatch(v) for v in value)
+    if key == "hotkey_actions":
+        return _rows(value, MOST_ACTIONS, {"action": MAX_KEY, "key": MAX_KEY}, {}) and all(
+            ACTION_NAME.fullmatch(r["action"]) for r in value
+        )
+    if key == "ai_connections":
+        texts = {"id": MAX_KEY, "name": MAX_TITLE, "url": MAX_ADDRESS, "model": MAX_ADDRESS, "prompt": MAX_TEXT}
+        return _rows(value, connections.MOST, texts, {}) and _own_names(value)
+    if key == "ai_actions":
+        texts = {"id": MAX_KEY, "name": MAX_TITLE, "prompt": MAX_TEXT}
+        return _rows(value, MAX_OWN, texts, {"needs": ("text", "nothing")}) and _own_names(value)
+    if key == "ai_links":
+        return _rows(value, MAX_ACTIONS, {"action": MAX_KEY, "connection": MAX_KEY}, {})
+    if key == "ai_languages":
+        known = all(isinstance(v, str) and v in TARGETS for v in value)
+        return bool(value) and known and len(set(value)) == len(value)
+    if key == "ai_language_last":
+        return value == "" or value in TARGETS
+    if key == "ai_auto_action":
+        return ACTION_NAME.fullmatch(value) is not None
+    if key == "ai_main":
+        return len(value) <= MAX_KEY
     fields = {"commands": ("phrase", "action", "lang"), "dictionary": ("heard", "write")}.get(key)
     if fields:
         rows_ok = all(isinstance(r, dict) and all(isinstance(r.get(f), str) for f in fields) for r in value)
@@ -177,11 +223,23 @@ def _read(path: Path) -> object:
         raise ValueError(str(error)) from error
 
 
+def _from_old_ai(data: dict) -> dict:
+    """Turn the only service of the versions before 1.6.0 into a connection.
+
+    It does not correct every dictation any more: the person has to turn that on again.
+    """
+    old = {k: data[k] if type(data.get(k)) is type(default) else default for k, default in _OLD_AI.items()}
+    if "ai_connections" in data or old == _OLD_AI:
+        return {}
+    first = connections.from_old(old["ai_url"], old["ai_model"], old["ai_prompt"])
+    return {"ai_connections": [first], "ai_main": first["id"]}
+
+
 def clean(data: object, defaults: dict | None = None) -> dict:
     """Return complete settings, taking only the valid values from `data`. `defaults` are stronger than the usual ones."""
     result = copy.deepcopy(DEFAULTS) | (defaults or {})
     if isinstance(data, dict):
-        for key, value in data.items():
+        for key, value in (data | _from_old_ai(data)).items():
             if key == "profiles" and isinstance(value, list):
                 value = [{"smart": ""} | row if isinstance(row, dict) else row for row in value]
             if key in DEFAULTS and _valid(key, value):

@@ -64,6 +64,7 @@ Interfeys rus, o'zbek (lotin va kirill) va qozoq tillarida.
 | Audio yoki videodan matn | **Файлы** bo'limiga bir yoki bir nechta faylni tashlang. So'zni bossangiz, o'sha joydan eshitiladi. TXT (vaqti bilan ham), DOCX, Markdown, SRT yoki VTT qilib saqlang |
 | Istalgan dasturdagi tayyor matnni tartiblash | matnni belgilab, tugmangizni bosing: **Горячие клавиши → Выделенный текст → Отформатировать** (pastga qarang). Yoki alohida "formatla" deb ayting |
 | Belgilangan matnning alifbosi yoki harf kattaligini almashtirish | o'sha joyda ikkita alohida tugma. Harf kattaligi Word'dagi Shift+F3 kabi aylanadi |
+| Matn bilan hamma amal bitta tugmada | **Горячие клавиши → Меню** ga tugma tanlang, istalgan dasturda matnni belgilab bosing (pastga qarang) |
 | Dastur ichida matn bilan ishlash | **Конвертер**: o'zbek yozuvlari, formatlash, harf kattaligi, formati bilan nusxalash |
 | Oxirgi natijani tuzatish | **Главная** sahifasida matnni bosib tuzating va **Сохранить исправление** ni bosing. So'z tuzatilgan bo'lsa, dastur uni lug'atga qo'shishni taklif qiladi |
 | Necha so'z diktovka qilingani | **Статистика** |
@@ -75,6 +76,15 @@ Oynani yopsangiz, dastur soat yonidagi trayga tushadi. To'liq yopish: tray belgi
 ![Diktovka sozlamalari](docs/screenshots/dictation.png)
 
 ![Buyruqlar va lug'at](docs/screenshots/commands.png)
+
+### Istalgan dasturda menyu
+
+**Настройки → Горячие клавиши → Меню** ga tugma tanlang (boshida bo'sh). Matnni belgilang yoki kursorni qo'ying va tugmani bosing. Kursor yonida ikki qismli menyu ochiladi:
+
+- **SpeechPad · без интернета (internetsiz):** alifbo, harf kattaligi, formatlash, lug'atga qo'shish, diktovka, fragmentlar, oxirgi matnlar, fayldan matn, «Конвертер», «История». Bu amallar hech qachon internetga chiqmaydi.
+- **ИИ · через интернет (internet orqali):** tarjima, tuzatish, uslub va boshqalar. Faqat o'zingiz model ulagan bo'lsangiz ishlaydi (pastga qarang).
+
+Sichqoncha, strelkalar va `Enter` bilan tanlang yoki nomini yozib qidiring. `Esc` menyuni yopadi, matn va bufer o'zgarmaydi. **Настройки → Меню** da keraksizini yashirish, tartibni o'zgartirish va alohida amalga tugma berish mumkin. Jadval va terminalga tegilmaydi.
 
 ### Uyg'otish so'zi (ixtiyoriy)
 
@@ -91,7 +101,7 @@ NVIDIA kartasi bo'lsa, birinchi ochilishda yoki **Настройки → Мод�
 
 ### Aqlli formatlash (ixtiyoriy)
 
-Kompyuteringizdagi kichik til modeli matnga belgi, abzas, ro'yxat va sarlavha qo'yadi. Odatda o'chiq. Modeli (≈1 GB) **Настройки → Умное форматирование** da bir marta yuklanadi, keyin internet kerak emas. So'zlaringiz o'zgarmaydi: dastur javobni tekshiradi, biror narsa mos kelmasa, matn oddiy holida qoladi.
+Kompyuteringizdagi kichik til modeli matnga belgi, abzas, ro'yxat va sarlavha qo'yadi. Odatda o'chiq. Modeli (≈1 GB) **Настройки → ИИ → SpeechPad · без интернета** da bir marta yuklanadi, keyin internet kerak emas. So'zlaringiz o'zgarmaydi: dastur javobni tekshiradi, biror narsa mos kelmasa, matn oddiy holida qoladi.
 
 - **Diktovka:** formatlab yozish tugmasini tanlang yoki «Всегда форматировать» ni yoqing. Har dastur uchun alohida ham tanlasa bo'ladi: **Профили программ**.
 - **Istalgan dasturdagi tayyor matn:** 5 dan 3000 so'zgacha matnni belgilab, tugmani bosing. Abzas, ro'yxat va alifbo saqlanadi, sarlavha qo'shilmaydi. `Esc` to'xtatadi, eski matn `Ctrl+Z` bilan qaytadi.
@@ -99,9 +109,19 @@ Kompyuteringizdagi kichik til modeli matnga belgi, abzas, ro'yxat va sarlavha qo
 - **История → Отформатировать:** oddiy varianti ham qoladi.
 - **Файлы → Отформатировать:** yozuv matni sarlavhali abzaslarga bo'linadi va TXT, DOCX, Markdown'ga shunday saqlanadi. Subtitr va so'zlarning vaqti o'zgarmaydi.
 
-### SI tuzatishi (ixtiyoriy)
+### SI internet orqali (ixtiyoriy)
 
-**Настройки → Исправление ИИ** odatda o'chiq, usiz dastur hech qayerga matn yubormaydi. Yoqilsa, har bir diktovka matni siz tanlagan xizmatga boradi va xatolari tuzatilib qaytadi: kompyuteringizdagi [Ollama](https://ollama.com) (bepul, matn kompyuterda qoladi) yoki o'z API kalitingiz bilan internetdagi OpenAI'ga mos xizmat (pullik, matningizni ko'radi). Kalit Windows'ning hisob ma'lumotlari menejerida saqlanadi. Xizmat javob bermasa, oddiy matn qo'yiladi.
+Model ulamaguningizcha dastur hech qayerga matn yubormaydi. Ulanish **Настройки → ИИ → ИИ · через интернет** da qo'shiladi: kompyuteringizdagi [Ollama](https://ollama.com) (bepul, matn kompyuterda qoladi), OpenAI yoki unga mos boshqa xizmat, o'z API kalitingiz bilan (pullik, xizmat matnni ko'radi). Ulanish bir nechta bo'lishi mumkin, har amalga alohidasi tanlanadi.
+
+- **Faqat siz aytganda:** xizmat faqat o'zingiz amal tanlagan matnni oladi. Diktovkaga SI o'zicha tegmaydi.
+- **Amallar:** tarjima, xatolarni tuzatish, rasmiy uslub, soddaroq, qisqaroq, batafsil, qisqacha mazmun, vazifalar ro'yxati. «Своё задание…» istalgan topshiriqni bajaradi, uni aytib yozsa ham bo'ladi. Yoqqan topshiriqni nom berib menyuga saqlaysiz.
+- **Javob** alohida oynada chiqadi: tuzatish, belgilangan matn o'rniga qo'yish, nusxalash yoki qayta so'rash mumkin. `Esc` so'rovni bekor qiladi.
+- **Сказать и перевести:** o'z tilingizda gapirasiz, tarjimasi qo'yiladi. Xizmat javob bermasa, aytganingiz qo'yiladi. **История** da ikkala variant ko'rinadi.
+- **Файлы va История → ИИ:** butun yozuvning qisqacha mazmuni, vazifalari yoki savolga javob. Uzun matn bo'laklab yuboriladi; bitta bo'lak chiqmasa, chala javob ko'rsatilmaydi. Yozuv matni va subtitr o'zgarmaydi.
+- **Обрабатывать каждую диктовку:** o'chiq. Yoqsangiz, matnlarni qaysi xizmat olishini dastur aytadi.
+- **Kalit** Windows'ning hisob ma'lumotlari menejerida saqlanadi va faqat o'zi kiritilgan manzilga yuboriladi. Sozlamalar fayliga tushmaydi.
+
+SI xato qilishi mumkin: raqam, ism va ma'noni tekshiring. Internetsiz tarjima uchun ichki model kichik, o'lchov natijasi [`tests/format/README.md`](tests/format/README.md) da.
 
 ### Yangilanish
 

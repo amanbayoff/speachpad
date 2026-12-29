@@ -3,7 +3,7 @@
 It keeps the icon and the hotkeys while SpeechPad itself is closed. When a hotkey is pressed it turns the microphone on
 at once, starts SpeechPad and hands the running recording over through a pipe. Only one of the two holds the hotkeys.
 Esc stays with the background program until its recording ends, so that a press at the moment of the handoff counts.
-The hotkeys for the last and for the selected text only start SpeechPad, without the microphone.
+The hotkeys for the last text, the selected text, the menu and its actions only start SpeechPad, without the microphone.
 
 Messages are single packets whose first byte is the kind. From the background program: `S` how the recording began
 (JSON), `P` sound, `E` ended by the person, `C` cancelled, `L` microphone lost, `K` the hotkeys are free, `Q` quit.
@@ -25,7 +25,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from speechpad.updater import clean_environment
-from speechpad.win.hotkey import SLOTS
+from speechpad.win.hotkey import ACTION, ACTION_NAME, SLOTS
 
 log = logging.getLogger(__name__)
 NAME = "speechpad-tray.exe"
@@ -128,7 +128,10 @@ class Handoff:
             slot, window, held, state = (data[key] for key in ("slot", "window", "held", "state"))
         except (ValueError, KeyError, TypeError, RecursionError) as error:
             raise ValueError("Bad header") from error
-        if slot not in SLOTS or state not in ("recording", "failed", "paste", "selected"):
+        known = isinstance(slot, str) and (
+            slot in SLOTS or slot.startswith(ACTION) and ACTION_NAME.fullmatch(slot.removeprefix(ACTION))
+        )
+        if not known or state not in ("recording", "failed", "paste", "selected", "menu", "action"):
             raise ValueError("Bad header")
         if type(window) is not int or abs(window) >= 2**63 or type(held) is not bool:
             raise ValueError("Bad header")

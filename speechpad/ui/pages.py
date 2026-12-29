@@ -28,8 +28,9 @@ from speechpad.smart import batch, markup, service
 from speechpad.text import translit
 from speechpad.text.change import next_case
 from speechpad.ui import theme
+from speechpad.ui.answer import reader
 from speechpad.ui.dialogs import confirm, teach
-from speechpad.ui.settings_pages import clear_button
+from speechpad.ui.settings_pages import clear_button, hotkey_field
 from speechpad.ui.widgets import Card, Choice, MicButton, Page, button, label, paint, row, write
 
 STATUS = {
@@ -134,6 +135,20 @@ class HomePage(Page):
         card.add(row(label(tr("Последний результат"), "cardTitle"), None, self.time), self.text)
         card.add(LessonBar(app, "home"), row(self.copy, self.keep, self.undo, self.teach, None))
         self.body.addWidget(card, 1)
+        self.offer = Card()
+        self.offer_error = label("", "error", wrap=True)
+        self.offer_error.hide()
+        self.offer_key = hotkey_field(app, self.offer_error, "hotkey_menu")
+        text = tr("Диктовка, алфавит, регистр, фрагменты и другое одной клавишей. Щёлкните по полю и нажмите её.")
+        about = QVBoxLayout()
+        about.setSpacing(1)
+        about.addWidget(label(tr("Новое: меню в любой программе"), "cardTitle"))
+        about.addWidget(label(text, "muted", wrap=True))
+        line = row(about, self.offer_key, button(tr("Не сейчас"), lambda: app.change(menu_offered=True)))
+        line.setStretch(0, 1)
+        self.offer.add(line, self.offer_error)
+        self.offer_key.setAccessibleName(tr("Открыть меню"))
+        self.body.addWidget(self.offer)
         self.model = label("", "ok")
         self.body.addLayout(row(label(tr("Состояние модели"), "muted"), None, self.model))
         app.status_changed.connect(self._status)
@@ -150,6 +165,8 @@ class HomePage(Page):
         items = [("auto", tr("Авто")), *((c, tr(LANGUAGES[c])) for c in LANGUAGES if c in settings["languages"])]
         self.language.fill(items, "auto" if settings["auto_language"] else settings["language"])
         self.device.setText(tr("Микрофон: ") + (settings["microphone"] or tr("по умолчанию")))
+        self.offer.setVisible(not settings["menu_offered"] and not settings["hotkey_menu"])
+        self.offer_key.show_value(settings["hotkey_menu"])
         self._status()
 
     def _language(self, code: str) -> None:
@@ -380,7 +397,7 @@ class HistoryPage(Page):
         def switch() -> None:
             shown["plain"] = not shown["plain"]
             text.setText(entry["plain"] if shown["plain"] else entry["text"])
-            other.setText(tr("С форматированием") if shown["plain"] else tr("Как сказано"))
+            other.setText(tr("Обработанный текст") if shown["plain"] else tr("Как сказано"))
 
         def take() -> None:
             self.app.copy(entry["plain"], []) if shown["plain"] else self.app.copy(entry["text"], blocks)
@@ -404,7 +421,8 @@ class HistoryPage(Page):
             again.setEnabled(False)
             again.setToolTip(tr("Аудио этой записи не сохранено"))
         delete = button(tr("Удалить"), lambda: self._delete(entry["id"]))
-        card.add(row(play, copy, word, again, None, delete))
+        name = tr("Диктовка {time}", time=time.text())
+        card.add(row(play, copy, word, again, reader(self.app, lambda: entry["text"], lambda: name), None, delete))
         if busy:
             card.add(label(tr("Форматируется…"), "muted"))
             again.setEnabled(False)

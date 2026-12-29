@@ -34,8 +34,10 @@
   "escape_cancels": true,
   "hotkey": "Ctrl+Alt+Space",
   "hotkey2": "",
+  "hotkey_actions": [],
   "hotkey_alphabet": "",
   "hotkey_case": "",
+  "hotkey_menu": "",
   "hotkey_mode": "toggle",
   "hotkey_paste": "",
   "load": "first",
@@ -160,6 +162,9 @@
   "Shift": 4,
   "Win": 8
  },
+ "recording_actions": [
+  "ai.speak"
+ ],
  "texts": {
   "kk": {
    "busy": "{key} пернесі бос емес. «Баптаулар → Жедел пернелер» бөлімінен басқасын таңдаңыз.",

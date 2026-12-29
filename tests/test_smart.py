@@ -482,8 +482,9 @@ def test_a_card_that_fails_twice_is_reported_once(qt, ready, fake):  # noqa: F81
 
 
 def test_only_the_offline_formatting_when_both_are_on(qt, ready, monkeypatch):  # noqa: F811
-    ready.change(ai_enabled=True, ai_model="x", smart_always=True)
-    monkeypatch.setattr(ready.assistant, "ask", lambda *_: pytest.fail("the text was sent to the service"))
+    first = {"id": "c1", "name": "x", "url": "https://example.com/v1", "model": "x", "prompt": ""}
+    ready.change(ai_connections=[first], ai_main="c1", ai_auto=False, smart_always=True)
+    monkeypatch.setattr(ready.works, "start", lambda *_, **__: pytest.fail("the text was sent to the service"))
     say(ready, SHORT)
     say(ready, UZ)
     until(qt, lambda: len(ready.typed) == 2, 30)

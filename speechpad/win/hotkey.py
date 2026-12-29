@@ -2,6 +2,7 @@
 
 import ctypes
 import logging
+import re
 import sys
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, Signal
@@ -14,8 +15,15 @@ _VK_ESCAPE = 0x1B
 _ESCAPE, _ESCAPE_HELD = 2, 3  # Ids for RegisterHotKey.
 # The hotkeys that change the selected text, and what they do. They never turn the microphone on.
 SELECTED = {"smart_selected_hotkey": "format", "hotkey_alphabet": "alphabet", "hotkey_case": "case"}
+MENU = "hotkey_menu"  # Opens the menu of SpeechPad above the program in front.
 # The setting of each hotkey and its id.
 SLOTS = {"hotkey": 1, "hotkey2": 4, "hotkey_paste": 5, "smart_hotkey": 6} | {s: 7 + i for i, s in enumerate(SELECTED)}
+SLOTS[MENU] = 10
+# The hotkeys for single actions of the menu are rows of one setting, `hotkey_actions`. Such a slot is "action:<name>".
+ACTION = "action:"
+ACTION_NAME = re.compile(r"[a-z0-9_.-]{1,40}")
+FIRST_ACTION, MOST_ACTIONS = 20, 24  # Their ids, and how many there may be.
+RECORDING = ("ai.speak",)  # The actions that begin with a recording: the microphone goes on at once.
 
 _NAMES = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x14: "CapsLock", 0x20: "Space", 0x21: "PageUp",
@@ -78,11 +86,14 @@ class Hotkey(QObject):
     paste = Signal()
     smart = Signal()
     selected = Signal(str)  # What to do with the selected text.
+    menu = Signal()
+    action = Signal(str)  # The name of an action of the menu.
     escape = Signal()
 
     def __init__(self):
         super().__init__()
         self._registered: dict[str, tuple[int, int]] = {}
+        self._numbers = dict(SLOTS)  # Also of the actions that have a hotkey now.
         self._last = (0, 0)  # Modifiers and key of the hotkey that was pressed last.
         self._escapes: list[int] = []
         if sys.platform == "win32":
@@ -95,11 +106,17 @@ class Hotkey(QObject):
             "hotkey2": self.second,
             "hotkey_paste": self.paste,
             "smart_hotkey": self.smart,
+            MENU: self.menu,
         }
-        for slot, known in SLOTS.items():
+        for slot, known in self._numbers.items():
             if number == known:
                 self._last = self._registered.get(slot, (0, 0))
-                self.selected.emit(SELECTED[slot]) if slot in SELECTED else signals[slot].emit()
+                if slot.startswith(ACTION):
+                    self.action.emit(slot.removeprefix(ACTION))
+                elif slot in SELECTED:
+                    self.selected.emit(SELECTED[slot])
+                else:
+                    signals[slot].emit()
                 return
         if number in (_ESCAPE, _ESCAPE_HELD):
             self.escape.emit()
@@ -108,20 +125,32 @@ class Hotkey(QObject):
         """Replace a hotkey. Returns False when another program already uses it."""
         self.unregister(slot)
         combination = parse(text)
-        if combination is None or sys.platform != "win32":
+        number = self._number(slot)
+        if combination is None or not number or sys.platform != "win32":
             return False
         modifiers, vk = combination
-        done = bool(ctypes.windll.user32.RegisterHotKey(None, SLOTS[slot], modifiers | _NOREPEAT, vk))
+        done = bool(ctypes.windll.user32.RegisterHotKey(None, number, modifiers | _NOREPEAT, vk))
         if done:
             self._registered[slot] = combination
         log.info("Hotkey %s: %s", text, "registered" if done else "refused by Windows")
         return done
 
+    def _number(self, slot: str) -> int:
+        """Return the id of a slot, a free one for an action that is new here, or 0."""
+        if slot not in self._numbers:
+            free = set(range(FIRST_ACTION, FIRST_ACTION + MOST_ACTIONS)) - set(self._numbers.values())
+            if not free or not ACTION_NAME.fullmatch(slot.removeprefix(ACTION)):
+                return 0
+            self._numbers[slot] = min(free)
+        return self._numbers[slot]
+
     def unregister(self, slot: str | None = None) -> None:
         """Release one hotkey or all of them."""
-        for name in [slot] if slot else list(SLOTS):
+        for name in [slot] if slot else list(self._numbers):
             if self._registered.pop(name, None):
-                ctypes.windll.user32.UnregisterHotKey(None, SLOTS[name])
+                ctypes.windll.user32.UnregisterHotKey(None, self._numbers[name])
+            if name not in SLOTS:
+                self._numbers.pop(name, None)
 
     def pressed_before(self, text: str) -> None:
         """Remember a hotkey that the background program has noticed: `is_down` must watch the right key."""
