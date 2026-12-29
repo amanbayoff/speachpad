@@ -149,7 +149,7 @@ Testni o'chirma, o'tkazib yuborma, talabini yumshatma.
 - [x] C. Ovoz, o'z amallari, uzun yozuvlar
 - [x] D. Ichki model o'lchandi, natijasi qo'llandi
 - [x] Hujjat, tarjimalar, versiya 1.6.0
-- [ ] Oxirgi commit'ning Windows build'i to'liq yashil
+- [x] Oxirgi commit'ning Windows build'i to'liq yashil
 - [ ] Reliz chiqdi va tekshirildi
 - [ ] `main` ga qo'shildi
 
