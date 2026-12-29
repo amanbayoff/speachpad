@@ -1,0 +1,25 @@
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["probe/**", ".github/workflows/probe.yml"]
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: run
+        shell: pwsh
+        env: {PYTHONUTF8: "1", PYTHONPATH: ".", SPEECHPAD_MODELS: "C:\\m", SPEECHPAD_DATA: "C:\\d"}
+        run: |
+          mkdir C:\d | Out-Null
+          python scripts/requirements.py > requirements.txt
+          pip install -q -r requirements.txt
+          python scripts/fetch_assets.py
+          python -c "from speechpad import packs; packs.install(packs.BASE)"
+          python -c "import av,wave,numpy as np;from speechpad.engine.media import decode;a=np.concatenate(list(decode('tests/uzbek.ogg')));w=wave.open('C:/d/mic.wav','wb');w.setparams((1,2,16000,0,'NONE',''));w.writeframes((a*32767).astype('int16').tobytes());w.close()"
+          $env:SPEECHPAD_FAKE_MIC = "C:\d\mic.wav"
+          python probe/probe.py
